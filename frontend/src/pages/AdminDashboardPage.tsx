@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { PasswordComplexityIndicator } from '../components/ui/PasswordComplexityIndicator';
-import { isSafeUrl } from '../utils/sanitize';
-import { Shield, Activity, Users, Download, Upload, RefreshCw, Radio, HardDrive, Settings, Save, CheckCircle2, Image, Mail, Trash2, Key, AlertTriangle, X, Power, Send, Gamepad2, Film, BookOpen, Bell, Clock, FileText, Globe } from 'lucide-react';
+import { isSafeUrl } from '../utils/urlValidation';
+import { copyToClipboard } from '../utils/clipboard';
+import { Shield, Activity, Users, Download, Upload, RefreshCw, Radio, HardDrive, Settings, Save, CheckCircle2, Image, Mail, Trash2, Key, AlertTriangle, X, Power, Send, Gamepad2, Film, BookOpen, Bell, Clock, FileText, Globe, Ticket, LogOut, Copy } from 'lucide-react';
 
 // Render Markdown helper for Release Notes
 const renderMarkdown = (text: string) => {
@@ -65,7 +66,7 @@ const renderMarkdown = (text: string) => {
 };
 
 export const AdminDashboardPage: React.FC = () => {
-  const { token, user, logout } = useAuth();
+  const { user, logout } = useAuth();
   const { showToast } = useToast();
 
   const [metrics, setMetrics] = useState<any>(null);
@@ -100,7 +101,8 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/send-notification', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           target_type: notifTargetType,
           target_user_id: notifTargetType === 'user' ? Number(notifTargetUserId) : null,
@@ -147,9 +149,39 @@ export const AdminDashboardPage: React.FC = () => {
     legal_version: '1.0',
     legal_effective_date: '',
     legal_custom_terms_addendum: '',
-    legal_custom_privacy_addendum: ''
+    legal_custom_privacy_addendum: '',
+    invite_only_registration: 'false',
+    module_bulletins_enabled: 'true',
+    module_activity_feed_enabled: 'true',
+    module_media_library_enabled: 'true',
+    media_quota_mb: '100'
   });
   const [isBumpingLegal, setIsBumpingLegal] = useState(false);
+
+  // Invite codes & media orphans & updater job state
+  const [invitesList, setInvitesList] = useState<any[]>([]);
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteMaxUses, setInviteMaxUses] = useState('');
+  const [inviteExpiresDays, setInviteExpiresDays] = useState('7');
+  const [isCreatingInvite, setIsCreatingInvite] = useState(false);
+
+  const [orphanStats, setOrphanStats] = useState<any>(null);
+  const [isScanningOrphans, setIsScanningOrphans] = useState(false);
+  const [isCleaningOrphans, setIsCleaningOrphans] = useState(false);
+  const [updateJobStatus, setUpdateJobStatus] = useState<any>(null);
+  const updatePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (updatePollRef.current) {
+        clearInterval(updatePollRef.current);
+        updatePollRef.current = null;
+      }
+    };
+  }, []);
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
@@ -174,38 +206,43 @@ export const AdminDashboardPage: React.FC = () => {
   const [isCreatingBackup, setIsCreatingBackup] = useState(false);
 
   useEffect(() => {
-    if (token && user?.role === 'admin') {
+    if (user?.role === 'admin') {
       loadMetrics();
       loadUsers();
       loadBackups();
       checkUpdates();
+      loadUpdateStatus().then(st => {
+        if (st?.status === 'running') startUpdatePolling();
+      });
       loadSettings();
+      loadInvites();
+      scanMediaOrphans();
     }
-  }, [token, user]);
+  }, [user?.id, user?.role]);
 
   const loadMetrics = () => {
-    fetch('/api/admin/metrics', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('/api/admin/metrics', { credentials: 'same-origin', cache: 'no-store' })
       .then(res => res.json())
       .then(data => setMetrics(data))
       .catch(err => console.error(err));
   };
 
   const loadUsers = () => {
-    fetch('/api/admin/users', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('/api/admin/users', { credentials: 'same-origin', cache: 'no-store' })
       .then(res => res.json())
       .then(data => { if (data.users) setUsersList(data.users); })
       .catch(err => console.error(err));
   };
 
   const loadBackups = () => {
-    fetch('/api/admin/backups', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('/api/admin/backups', { credentials: 'same-origin', cache: 'no-store' })
       .then(res => res.json())
       .then(data => { if (data.backups) setBackupsList(data.backups); })
       .catch(err => console.error(err));
   };
 
   const checkUpdates = () => {
-    fetch('/api/admin/update/check', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('/api/admin/update/check', { credentials: 'same-origin', cache: 'no-store' })
       .then(res => res.json())
       .then(data => {
         setUpdateInfo(data);
@@ -214,18 +251,197 @@ export const AdminDashboardPage: React.FC = () => {
       .catch(err => console.error(err));
   };
 
+  const stopUpdatePolling = () => {
+    if (updatePollRef.current) {
+      clearInterval(updatePollRef.current);
+      updatePollRef.current = null;
+    }
+  };
+
+  const loadUpdateStatus = async (): Promise<any> => {
+    try {
+      const res = await fetch('/api/admin/update/status', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!isMountedRef.current) return null;
+      setUpdateJobStatus(data);
+      setIsUpdating(data.status === 'running');
+      if (data.status && data.status !== 'running') {
+        stopUpdatePolling();
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
+  const startUpdatePolling = () => {
+    stopUpdatePolling();
+    let ticks = 0;
+    updatePollRef.current = setInterval(async () => {
+      ticks += 1;
+      if (!isMountedRef.current || ticks > 60) {
+        stopUpdatePolling();
+        if (isMountedRef.current) setIsUpdating(false);
+        return;
+      }
+      const st = await loadUpdateStatus();
+      if (!st || st.status !== 'running') {
+        stopUpdatePolling();
+        if (isMountedRef.current) {
+          setIsUpdating(false);
+          if (st?.status === 'failed' || st?.status === 'rolled_back') {
+            showToast(st.error || 'Update failed and was rolled back.', 'error');
+          } else if (st?.status === 'succeeded') {
+            showToast('Update completed successfully!', 'success');
+          }
+          checkUpdates();
+          loadMetrics();
+        }
+      }
+    }, 2000);
+  };
+
   const loadSettings = () => {
-    fetch('/api/admin/settings', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('/api/admin/settings', { credentials: 'same-origin', cache: 'no-store' })
       .then(res => res.json())
       .then(data => { if (data.settings) setSettings(prev => ({ ...prev, ...data.settings })); })
       .catch(err => console.error(err));
+  };
+
+  const loadInvites = () => {
+    fetch('/api/admin/invites', { credentials: 'same-origin', cache: 'no-store' })
+      .then(res => res.json())
+      .then(data => { if (Array.isArray(data.invites)) setInvitesList(data.invites); })
+      .catch(err => console.error(err));
+  };
+
+  const scanMediaOrphans = async () => {
+    setIsScanningOrphans(true);
+    try {
+      const res = await fetch('/api/admin/media/orphans', { credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setOrphanStats(data);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsScanningOrphans(false);
+    }
+  };
+
+  const handleCleanupOrphans = async () => {
+    setIsCleaningOrphans(true);
+    try {
+      const res = await fetch('/api/admin/media/cleanup-orphans', {
+        method: 'POST',
+        credentials: 'same-origin'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showToast(data.message || 'Orphaned media cleaned up!', 'success');
+        scanMediaOrphans();
+        loadMetrics();
+      } else {
+        showToast(data.error || 'Failed to clean orphaned media', 'error');
+      }
+    } catch {
+      showToast('Error cleaning orphaned media', 'error');
+    } finally {
+      setIsCleaningOrphans(false);
+    }
+  };
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsCreatingInvite(true);
+    try {
+      const res = await fetch('/api/admin/invites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          label: inviteLabel.trim() || undefined,
+          max_uses: inviteMaxUses.trim() !== '' ? Number(inviteMaxUses) : 0,
+          expires_in_days: inviteExpiresDays ? Number(inviteExpiresDays) : undefined
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.invite) {
+        showToast(`Created invite code ${data.invite.code}`, 'success');
+        setInviteLabel('');
+        setInviteMaxUses('');
+        loadInvites();
+      } else {
+        showToast(data.error || 'Failed to create invite code', 'error');
+      }
+    } catch {
+      showToast('Error creating invite code', 'error');
+    } finally {
+      setIsCreatingInvite(false);
+    }
+  };
+
+  const handleDeleteInvite = async (inviteId: number, hard = false) => {
+    try {
+      const res = await fetch(`/api/admin/invites/${inviteId}${hard ? '?hard=true' : ''}`, {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      if (res.ok) {
+        showToast(hard ? 'Invite code permanently deleted' : 'Invite code revoked', 'info');
+        loadInvites();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Failed to update invite code', 'error');
+      }
+    } catch {
+      showToast('Failed to delete invite code', 'error');
+    }
+  };
+
+  const handleToggleInviteOnly = async () => {
+    const nextValue = settings.invite_only_registration === 'true' ? 'false' : 'true';
+    setSettings(prev => ({ ...prev, invite_only_registration: nextValue }));
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ settings: { invite_only_registration: nextValue } })
+      });
+      if (res.ok) {
+        showToast(nextValue === 'true' ? 'Invite-only registration enabled!' : 'Open registration enabled!', 'success');
+      }
+    } catch {
+      showToast('Failed to update registration setting', 'error');
+    }
+  };
+
+  const handleRevokeUserSessions = async (userId: number, username: string) => {
+    try {
+      const res = await fetch(`/api/admin/users/${userId}/revoke-sessions`, {
+        method: 'POST',
+        credentials: 'same-origin'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showToast(data.message || `Revoked all active sessions for @${username}`, 'success');
+      } else {
+        showToast(data.error || 'Failed to revoke sessions', 'error');
+      }
+    } catch {
+      showToast('Error revoking user sessions', 'error');
+    }
   };
 
   const handleTestIntegration = async (type: 'steam' | 'spotify' | 'apple') => {
     try {
       const res = await fetch(`/api/admin/integrations/test/${type}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify(settings)
       });
       const data = await res.json();
@@ -257,7 +473,8 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/update/channel', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ channel: newChannel })
       });
       if (res.ok) {
@@ -274,29 +491,38 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/update/apply', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ targetVersion: updateInfo?.targetVersion })
       });
-      const data = await res.json();
-      if (res.ok) {
-        showToast(data.message, 'success');
-        checkUpdates();
-        loadMetrics();
+      const data = await res.json().catch(() => ({}));
+      if (res.ok || res.status === 202) {
+        showToast(data.message || 'Update started!', 'success');
+        if (data.status === 'running' || res.status === 202) {
+          setUpdateJobStatus(data);
+          startUpdatePolling();
+        } else {
+          setIsUpdating(false);
+          checkUpdates();
+          loadMetrics();
+        }
       } else {
         showToast(data.error || 'Update failed', 'error');
+        setIsUpdating(false);
       }
     } catch (e) {
       showToast('Error executing update', 'error');
-    } finally {
       setIsUpdating(false);
     }
   };
 
-  const handleSaveSettings = async () => {
+  const handleSaveSettings = async (e?: React.SyntheticEvent) => {
+    e?.preventDefault();
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ settings })
       });
       if (res.ok) {
@@ -311,12 +537,13 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const handleBumpLegalVersion = async () => {
-    if (!token) return;
+    if (!user) return;
     setIsBumpingLegal(true);
     try {
       const saveRes = await fetch('/api/admin/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ settings })
       });
       if (!saveRes.ok) {
@@ -326,7 +553,8 @@ export const AdminDashboardPage: React.FC = () => {
 
       const res = await fetch('/api/admin/legal/bump-version', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({})
       });
       const data = await res.json();
@@ -349,10 +577,10 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const handleDownloadBackup = async (filename: string) => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch(`/api/admin/backups/download/${encodeURIComponent(filename)}`, {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       if (!res.ok) {
         showToast('Failed to download backup archive', 'error');
@@ -377,7 +605,8 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/settings/test-email', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ to_email: testEmailAddress || user?.email })
       });
       const data = await res.json();
@@ -395,7 +624,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleLogoUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!logoFile || !token) return;
+    if (!logoFile || !user) return;
 
     setIsUploadingLogo(true);
     const formData = new FormData();
@@ -404,7 +633,7 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/branding/logo', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -427,7 +656,8 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch(`/api/admin/users/${userId}/role`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ role: newRole })
       });
       if (res.ok) {
@@ -447,7 +677,8 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch(`/api/admin/users/${disableModalUser.id}/disable`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ disabled: targetDisabledState, reason: disableReason })
       });
       const data = await res.json();
@@ -469,7 +700,8 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch(`/api/admin/users/${passwordModalUser.id}/password`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify(manual ? { new_password: newPassword } : { send_reset_email: true })
       });
       const data = await res.json();
@@ -490,7 +722,7 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch(`/api/admin/users/${deleteModalUser.id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       const data = await res.json();
       if (res.ok) {
@@ -510,7 +742,7 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/backups/create', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       const data = await res.json();
       if (res.ok) {
@@ -539,7 +771,7 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/backups/restore', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -568,7 +800,7 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const res = await fetch('/api/admin/system/wipe', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       const data = await res.json();
       if (res.ok) {
@@ -739,6 +971,23 @@ export const AdminDashboardPage: React.FC = () => {
                 <span>{isUpdating ? 'Updating & Migrating DB...' : updateInfo?.updateAvailable ? 'Apply Update & Pull Code' : 'No Update Available'}</span>
               </button>
             </div>
+
+            {updateJobStatus && updateJobStatus.status && updateJobStatus.status !== 'idle' && (
+              <div style={{ marginTop: '1rem', padding: '0.85rem 1rem', borderRadius: '10px', background: 'rgba(0,0,0,0.28)', border: `1px solid ${updateJobStatus.status === 'failed' || updateJobStatus.status === 'rolled_back' ? '#ef4444' : updateJobStatus.status === 'succeeded' ? '#22c55e' : 'var(--accent-color)'}`, fontSize: '0.84rem' }}>
+                <div style={{ fontWeight: 700, marginBottom: '0.3rem' }}>
+                  Updater Status: <span style={{ textTransform: 'uppercase' }}>{updateJobStatus.status}</span>
+                  {updateJobStatus.step ? ` — ${updateJobStatus.step}` : ''}
+                </div>
+                {updateJobStatus.error && (
+                  <div style={{ color: '#fca5a5', marginBottom: '0.25rem' }}>{updateJobStatus.error}</div>
+                )}
+                {Array.isArray(updateJobStatus.logs) && updateJobStatus.logs.length > 0 && (
+                  <pre style={{ margin: '0.4rem 0 0', fontSize: '0.75rem', whiteSpace: 'pre-wrap', opacity: 0.85 }}>
+                    {updateJobStatus.logs.slice(-6).join('\n')}
+                  </pre>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -951,6 +1200,16 @@ export const AdminDashboardPage: React.FC = () => {
                               </button>
 
                               <button
+                                onClick={() => handleRevokeUserSessions(u.id, u.username)}
+                                className="btn-secondary"
+                                style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem', color: '#f59e0b' }}
+                                title="Revoke All Active Sessions"
+                              >
+                                <LogOut size={12} />
+                                <span>Revoke Sessions</span>
+                              </button>
+
+                              <button
                                 onClick={() => setDeleteModalUser(u)}
                                 className="btn-secondary"
                                 style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem', color: '#ef4444' }}
@@ -968,6 +1227,129 @@ export const AdminDashboardPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Invite-Only Registration & Invite Codes */}
+          <div className="nook-panel">
+            <div className="nook-panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Ticket size={20} style={{ flexShrink: 0 }} />
+                <span>Invite-Only Registration &amp; Invite Codes</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleInviteOnly}
+                className={settings.invite_only_registration === 'true' ? 'btn-primary' : 'btn-secondary'}
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.85rem' }}
+              >
+                {settings.invite_only_registration === 'true' ? '🔒 Invite-Only: ON' : '🌐 Open Registration (Invite Optional)'}
+              </button>
+            </div>
+            <p style={{ fontSize: '0.84rem', opacity: 0.8, marginBottom: '1rem' }}>
+              Keep your friend circle private by requiring an invite code to register new accounts.
+            </p>
+
+            <form onSubmit={handleCreateInvite} style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: '1.25rem' }}>
+              <div style={{ flex: '1 1 180px' }}>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.25rem' }}>Label (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. College Crew"
+                  value={inviteLabel}
+                  onChange={e => setInviteLabel(e.target.value)}
+                  style={{ width: '100%', padding: '0.5rem 0.65rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', fontSize: '0.85rem' }}
+                />
+              </div>
+              <div style={{ width: '120px' }}>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.25rem' }}>Max Uses</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Unlimited"
+                  value={inviteMaxUses}
+                  onChange={e => setInviteMaxUses(e.target.value)}
+                  style={{ width: '100%', padding: '0.5rem 0.65rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', fontSize: '0.85rem' }}
+                />
+              </div>
+              <div style={{ width: '130px' }}>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.25rem' }}>Expires (Days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Never"
+                  value={inviteExpiresDays}
+                  onChange={e => setInviteExpiresDays(e.target.value)}
+                  style={{ width: '100%', padding: '0.5rem 0.65rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', fontSize: '0.85rem' }}
+                />
+              </div>
+              <button type="submit" disabled={isCreatingInvite} className="btn-primary" style={{ padding: '0.55rem 1rem', fontSize: '0.85rem' }}>
+                {isCreatingInvite ? 'Generating...' : 'Generate Invite'}
+              </button>
+            </form>
+
+            {invitesList.length === 0 ? (
+              <p style={{ fontSize: '0.83rem', opacity: 0.65 }}>No invite codes generated yet.</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {invitesList.map((inv: any) => {
+                  const inviteLink = `${window.location.origin}/register?invite=${encodeURIComponent(inv.code)}`;
+                  return (
+                    <div key={inv.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'rgba(0,0,0,0.22)', border: '1px solid var(--border-color)' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <code style={{ fontWeight: 800, color: 'var(--accent-color)', fontSize: '0.92rem', letterSpacing: '0.06em', opacity: inv.is_revoked ? 0.55 : 1 }}>{inv.code}</code>
+                          {inv.label && <span style={{ fontSize: '0.8rem', opacity: 0.85 }}>({inv.label})</span>}
+                          {Boolean(inv.is_revoked) && (
+                            <span style={{ fontSize: '0.7rem', padding: '0.1rem 0.45rem', borderRadius: '10px', background: 'rgba(239,68,68,0.2)', color: '#f87171', fontWeight: 700 }}>
+                              Revoked
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', opacity: 0.68, marginTop: '0.15rem' }}>
+                          Uses: {inv.uses_count ?? 0}/{inv.max_uses && inv.max_uses > 0 ? inv.max_uses : '∞'}
+                          {inv.expires_at ? ` • Expires: ${new Date(inv.expires_at).toLocaleDateString()}` : ' • No expiration'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        {!inv.is_revoked && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await copyToClipboard(inviteLink);
+                              showToast(ok ? 'Invite link copied!' : 'Could not copy invite link', ok ? 'info' : 'error');
+                            }}
+                            className="btn-secondary"
+                            style={{ padding: '0.28rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                          >
+                            <Copy size={12} />
+                            <span>Copy Link</span>
+                          </button>
+                        )}
+                        {!inv.is_revoked && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteInvite(inv.id, false)}
+                            className="btn-secondary"
+                            style={{ padding: '0.28rem 0.6rem', fontSize: '0.76rem', color: '#f59e0b' }}
+                          >
+                            Revoke
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteInvite(inv.id, true)}
+                          className="btn-secondary"
+                          title="Permanently delete invite"
+                          style={{ padding: '0.28rem 0.6rem', fontSize: '0.76rem', color: '#ef4444' }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1471,6 +1853,80 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Card 3.5: Feature Modules & Media Quotas */}
+          <div className="nook-panel">
+            <div className="nook-panel-header" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Settings size={20} />
+              <span>Feature Modules &amp; Media Storage Quotas</span>
+            </div>
+            <p style={{ fontSize: '0.84rem', opacity: 0.8, marginBottom: '1rem' }}>
+              Enable or disable optional social modules and configure per-user uploaded media storage quotas.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+              {[
+                { key: 'module_bulletins_enabled', label: 'Friend Bulletins Board' },
+                { key: 'module_activity_feed_enabled', label: 'Home Activity Feed' },
+                { key: 'module_media_library_enabled', label: 'Personal Media Library' },
+                { key: 'invite_only_registration', label: 'Invite-Only Registration' }
+              ].map(mod => (
+                <label key={mod.key} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.65rem 0.8rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={settings[mod.key] === 'true'}
+                    onChange={e => setSettings({ ...settings, [mod.key]: e.target.checked ? 'true' : 'false' })}
+                    style={{ width: '16px', height: '16px', accentColor: 'var(--accent-color)' }}
+                  />
+                  <span>{mod.label}</span>
+                </label>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+              <div style={{ width: '220px' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.3rem' }}>User Media Storage Quota (MB)</label>
+                <input
+                  type="number"
+                  min={5}
+                  value={settings.media_quota_mb || '100'}
+                  onChange={e => setSettings({ ...settings, media_quota_mb: e.target.value })}
+                  style={{ width: '100%', padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
+                />
+              </div>
+              <button type="button" onClick={handleSaveSettings} className="btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Save size={15} />
+                <span>Save Module &amp; Quota Settings</span>
+              </button>
+            </div>
+
+            <div style={{ background: 'rgba(255,255,255,0.04)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.6rem' }}>
+                <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700 }}>Orphaned Media Cleanup</h4>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button type="button" onClick={scanMediaOrphans} disabled={isScanningOrphans} className="btn-secondary" style={{ fontSize: '0.78rem', padding: '0.35rem 0.7rem' }}>
+                    <RefreshCw size={13} />
+                    <span>{isScanningOrphans ? 'Scanning...' : 'Scan Orphans'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCleanupOrphans}
+                    disabled={isCleaningOrphans || !orphanStats || ((orphanStats.unreferencedDbUploads?.length || 0) + (orphanStats.unindexedDiskFiles?.length || 0) === 0)}
+                    className="btn-primary"
+                    style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem' }}
+                  >
+                    <Trash2 size={13} />
+                    <span>{isCleaningOrphans ? 'Cleaning...' : 'Clean Up Orphans'}</span>
+                  </button>
+                </div>
+              </div>
+              {orphanStats ? (
+                <div style={{ fontSize: '0.82rem', opacity: 0.85 }}>
+                  Unreferenced DB uploads: <strong>{orphanStats.unreferencedDbUploads?.length || 0}</strong> • Unindexed disk files: <strong>{orphanStats.unindexedDiskFiles?.length || 0}</strong> • Reclaimable: <strong>{formatBytes(orphanStats.totalOrphanBytes || 0)}</strong>
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.82rem', opacity: 0.65 }}>Click Scan Orphans to inspect unreferenced files.</div>
+              )}
+            </div>
+          </div>
+
           {/* Card 4: Danger Zone - Factory Reset & Wipe Application */}
           <div className="nook-panel" style={{ border: '1px solid #ef4444' }}>
             <div className="nook-panel-header" style={{ color: '#ef4444' }}>
@@ -1582,29 +2038,11 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
 
               <div style={{ background: 'rgba(99, 102, 241, 0.1)', padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--accent-color)', fontSize: '0.82rem', lineHeight: 1.5 }}>
-                💡 <strong>Spotify Developer App Setup Instructions:</strong>
+                💡 <strong>Spotify Developer App Setup (Client Credentials):</strong>
                 <ol style={{ marginLeft: '1.25rem', marginTop: '0.4rem' }}>
                   <li>Go to <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-color)', textDecoration: 'underline' }}>developer.spotify.com/dashboard</a>.</li>
-                  <li>Click <strong>Create App</strong>, set App Name to <em>WebNook Social</em>.</li>
-                  <li>In App Settings, add this exact Redirect URI to <strong>Redirect URIs</strong>:
-                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: '0.3rem', marginBottom: '0.3rem' }}>
-                      <code style={{ background: 'rgba(0,0,0,0.4)', padding: '0.3rem 0.6rem', borderRadius: '6px', color: '#22c55e', fontFamily: 'monospace', fontSize: '0.8rem', flex: 1, wordBreak: 'break-all' }}>
-                        {`${window.location.origin}/api/integrations/spotify/callback`}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(`${window.location.origin}/api/integrations/spotify/callback`);
-                          showToast('Spotify Callback URI copied to clipboard!', 'info');
-                        }}
-                        className="btn-secondary"
-                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem', flexShrink: 0 }}
-                      >
-                        Copy URI
-                      </button>
-                    </div>
-                  </li>
-                  <li>Copy the Client ID and Client Secret into the inputs above and click <strong>Save Spotify Credentials</strong>.</li>
+                  <li>Click <strong>Create App</strong>, set App Name to <em>WebNook Social</em>, and enable the <strong>Web API</strong> (no OAuth redirect URI needed for track search).</li>
+                  <li>Open the app's <strong>Settings</strong>, copy the <strong>Client ID</strong> and <strong>Client Secret</strong> into the inputs above, and click <strong>Save Spotify Credentials</strong>.</li>
                 </ol>
               </div>
 

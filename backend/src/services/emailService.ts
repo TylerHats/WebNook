@@ -39,6 +39,49 @@ async function resolveEmailUrl(url?: string): Promise<string | undefined> {
   return isSafeUrl(trimmed, false, false) ? trimmed : undefined;
 }
 
+let cachedTransporter: nodemailer.Transporter | null = null;
+let cachedTransporterKey = '';
+
+function getPooledTransporter(config: Record<string, string>): nodemailer.Transporter {
+  const port = parseInt(config.smtp_port, 10) || 587;
+  const isSecure = config.smtp_secure === 'true' || port === 465;
+  const key = JSON.stringify([
+    config.smtp_host,
+    port,
+    isSecure,
+    config.smtp_user || '',
+    config.smtp_pass || '',
+    config.smtp_allow_self_signed || 'false'
+  ]);
+
+  if (cachedTransporter && cachedTransporterKey === key) {
+    return cachedTransporter;
+  }
+
+  if (cachedTransporter) {
+    try { cachedTransporter.close(); } catch {}
+  }
+
+  cachedTransporter = nodemailer.createTransport({
+    pool: true,
+    maxConnections: 3,
+    host: config.smtp_host,
+    port,
+    secure: isSecure,
+    auth: config.smtp_user
+      ? {
+          user: config.smtp_user,
+          pass: config.smtp_pass
+        }
+      : undefined,
+    tls: {
+      rejectUnauthorized: config.smtp_allow_self_signed !== 'true'
+    }
+  });
+  cachedTransporterKey = key;
+  return cachedTransporter;
+}
+
 export async function sendStyledEmail(options: EmailOptions): Promise<boolean> {
   try {
     const config = await getSmtpSettings();
@@ -47,23 +90,7 @@ export async function sendStyledEmail(options: EmailOptions): Promise<boolean> {
       return false;
     }
 
-    const port = parseInt(config.smtp_port, 10) || 587;
-    const isSecure = config.smtp_secure === 'true' || port === 465;
-
-    const transporter = nodemailer.createTransport({
-      host: config.smtp_host,
-      port: port,
-      secure: isSecure,
-      auth: config.smtp_user
-        ? {
-            user: config.smtp_user,
-            pass: config.smtp_pass
-          }
-        : undefined,
-      tls: {
-        rejectUnauthorized: config.smtp_allow_self_signed !== 'true'
-      }
-    });
+    const transporter = getPooledTransporter(config);
 
     const appName = escapeHtml(config.app_name || 'WebNook');
     const safeTitle = escapeHtml(options.title);
@@ -139,10 +166,14 @@ export async function sendStyledEmail(options: EmailOptions): Promise<boolean> {
     </html>
     `;
 
+    const safeHeaderAppName = (config.app_name || 'WebNook').replace(/["\r\n<>]/g, '').trim() || 'WebNook';
+    const safeFromAddress = fromAddress.replace(/[\r\n<>]/g, '').trim() || 'noreply@webnook.local';
+    const safeSubject = (options.subject || '').replace(/[\r\n]+/g, ' ').trim();
+
     await transporter.sendMail({
-      from: `"${config.app_name || 'WebNook'}" <${fromAddress}>`,
+      from: `"${safeHeaderAppName}" <${safeFromAddress}>`,
       to: options.to,
-      subject: options.subject,
+      subject: safeSubject,
       html: htmlContent
     });
 
@@ -201,12 +232,12 @@ export async function sendEmailVerificationEmail(email: string, username: string
   const verifyUrl = `${cleanBase}/verify-email?token=${encodeURIComponent(token)}`;
   const safeUsername = escapeHtml(username);
   const config = await getSmtpSettings();
-  const safeAppName = escapeHtml(config.app_name || 'WebNook');
+  const rawAppName = (config.app_name || 'WebNook').trim() || 'WebNook';
 
   return sendStyledEmail({
     to: email,
     subject: `Verify Your Email Address - ${username}`,
-    title: `Welcome to ${safeAppName}! Verify Your Email`,
+    title: `Welcome to ${rawAppName}! Verify Your Email`,
     bodyHtml: `
       <p>Hello @<strong>${safeUsername}</strong>,</p>
       <p>Thank you for joining! Please confirm your email address to unlock full access to customize and launch your Nook.</p>

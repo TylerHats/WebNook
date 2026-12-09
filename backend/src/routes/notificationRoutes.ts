@@ -3,6 +3,8 @@ import { execute, query, queryOne } from '../db/connection';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { sendStyledEmail } from '../services/emailService';
 import { escapeHtml } from '../utils/security';
+import { emitToUser } from '../services/realtimeService';
+import { recordActivityEvent } from '../services/activityService';
 
 const router = Router();
 
@@ -14,34 +16,53 @@ export async function createNotification(
   message: string,
   linkUrl: string = '',
   linkTitle: string = '',
-  skipNoticeDbRow: boolean = false
+  skipNoticeDbRow: boolean = false,
+  skipEmail: boolean = false
 ) {
   try {
+    let insertedId: number | null = null;
     if (!skipNoticeDbRow) {
-      await execute(
+      const ins = await execute(
         'INSERT INTO notifications (user_id, type, sender_id, title, message, link_url, link_title) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [userId, type, senderId, title, message, linkUrl, linkTitle]
       );
+      insertedId = ins.lastID;
     }
 
-    // Check user email notification preferences
-    const recipient = await queryOne<any>('SELECT email, username, notify_email_guestbook, notify_email_friends, notify_email_system FROM users WHERE id = ?', [userId]);
-    if (recipient && recipient.email) {
-      let sendEmail = false;
-      if (type === 'guestbook' && recipient.notify_email_guestbook !== 0) sendEmail = true;
-      if ((type === 'friend_request' || type === 'friend_accept') && recipient.notify_email_friends !== 0) sendEmail = true;
-      if (type === 'system' && recipient.notify_email_system !== 0) sendEmail = true;
+    emitToUser(userId, 'notification:new', {
+      id: insertedId,
+      is_read: 0,
+      type,
+      sender_id: senderId,
+      title,
+      message,
+      link_url: linkUrl,
+      link_title: linkTitle,
+      created_at: new Date().toISOString()
+    });
 
-      if (sendEmail) {
-        sendStyledEmail({
-          to: recipient.email,
-          subject: `${title} - Notification`,
-          title: title,
-          bodyHtml: `<p>Hello @<strong>${escapeHtml(recipient.username)}</strong>,</p><p>${escapeHtml(message)}</p>`,
-          actionUrl: linkUrl ? linkUrl : undefined,
-          actionText: linkUrl ? (linkTitle || 'View Notification') : undefined,
-          safetyUrl: linkUrl ? linkUrl : undefined
-        });
+    if (!skipEmail) {
+      const recipient = await queryOne<any>(
+        'SELECT email, username, notify_email_guestbook, notify_email_friends, notify_email_system FROM users WHERE id = ?',
+        [userId]
+      );
+      if (recipient && recipient.email) {
+        let sendEmail = false;
+        if (type === 'guestbook' && recipient.notify_email_guestbook !== 0) sendEmail = true;
+        if ((type === 'friend_request' || type === 'friend_accept') && recipient.notify_email_friends !== 0) sendEmail = true;
+        if (type === 'system' && recipient.notify_email_system !== 0) sendEmail = true;
+
+        if (sendEmail) {
+          sendStyledEmail({
+            to: recipient.email,
+            subject: `${title} - Notification`,
+            title: title,
+            bodyHtml: `<p>Hello @<strong>${escapeHtml(recipient.username)}</strong>,</p><p>${escapeHtml(message)}</p>`,
+            actionUrl: linkUrl ? linkUrl : undefined,
+            actionText: linkUrl ? (linkTitle || 'View Notification') : undefined,
+            safetyUrl: linkUrl ? linkUrl : undefined
+          });
+        }
       }
     }
   } catch (err) {
@@ -67,12 +88,11 @@ router.get('/', authenticateToken, async (req: AuthenticatedRequest, res: Respon
       [userId]
     );
 
-    // Also fetch pending incoming friend requests for the Friend Requests tab
     const pendingFriendRequests = await query<any>(
       `SELECT f.id as request_id, f.created_at, u.id as user_id, u.username, u.display_name, u.avatar_url, u.status_message
        FROM friends f
        JOIN users u ON f.user_id = u.id
-       WHERE f.friend_id = ? AND f.status = 'pending'`,
+       WHERE f.friend_id = ? AND f.status = 'pending' AND u.is_disabled = 0`,
       [userId]
     );
 
@@ -81,7 +101,7 @@ router.get('/', authenticateToken, async (req: AuthenticatedRequest, res: Respon
       unreadCount: unreadCountRow?.count || 0,
       pendingFriendRequests
     });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to fetch notifications' });
   }
 });
@@ -91,7 +111,7 @@ router.post('/read-all', authenticateToken, async (req: AuthenticatedRequest, re
   try {
     await execute('UPDATE notifications SET is_read = 1 WHERE user_id = ?', [req.user!.id]);
     return res.json({ message: 'All notifications marked as read' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to mark notifications as read' });
   }
 });
@@ -101,7 +121,7 @@ router.delete('/clear-all', authenticateToken, async (req: AuthenticatedRequest,
   try {
     await execute('DELETE FROM notifications WHERE user_id = ?', [req.user!.id]);
     return res.json({ message: 'All notifications cleared' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to clear notifications' });
   }
 });
@@ -110,15 +130,18 @@ router.delete('/clear-all', authenticateToken, async (req: AuthenticatedRequest,
 router.post('/respond-friend', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user!.id;
-    const { request_id, action } = req.body; // action: 'accept' | 'reject'
+    const { request_id, action } = req.body;
 
     if (!request_id || !action) {
       return res.status(400).json({ error: 'Request ID and action required' });
     }
 
-    const requestRow = await queryOne<any>('SELECT * FROM friends WHERE id = ? AND friend_id = ?', [request_id, userId]);
+    const requestRow = await queryOne<any>(
+      "SELECT * FROM friends WHERE id = ? AND friend_id = ? AND status = 'pending'",
+      [request_id, userId]
+    );
     if (!requestRow) {
-      return res.status(404).json({ error: 'Friend request not found' });
+      return res.status(404).json({ error: 'Pending friend request not found' });
     }
 
     const sender = await queryOne<any>('SELECT username FROM users WHERE id = ?', [requestRow.user_id]);
@@ -127,7 +150,6 @@ router.post('/respond-friend', authenticateToken, async (req: AuthenticatedReque
     if (action === 'accept') {
       await execute('UPDATE friends SET status = "accepted" WHERE id = ?', [request_id]);
 
-      // Notify original requester that their request was accepted!
       await createNotification(
         requestRow.user_id,
         'friend_accept',
@@ -137,11 +159,17 @@ router.post('/respond-friend', authenticateToken, async (req: AuthenticatedReque
         `/nook/${me.username}`
       );
 
+      if (sender?.username) {
+        recordActivityEvent(userId, 'friendship', `became friends with @${sender.username}`, {
+          friend_user_id: requestRow.user_id,
+          friend_username: sender.username
+        }).catch(() => {});
+      }
+
       return res.json({ message: `Accepted friend request from @${sender?.username || 'user'}` });
     } else {
       await execute('DELETE FROM friends WHERE id = ?', [request_id]);
 
-      // Notify original requester that their request was declined
       await createNotification(
         requestRow.user_id,
         'friend_reject',
@@ -153,7 +181,7 @@ router.post('/respond-friend', authenticateToken, async (req: AuthenticatedReque
 
       return res.json({ message: `Declined friend request from @${sender?.username || 'user'}` });
     }
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to process friend request' });
   }
 });

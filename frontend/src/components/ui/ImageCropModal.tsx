@@ -138,27 +138,6 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     } catch (err) {}
   };
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 1) {
-      setIsDragging(true);
-      const touch = e.touches[0];
-      dragStart.current = { x: touch.clientX - pan.x, y: touch.clientY - pan.y };
-    }
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDragging || e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    setPan({
-      x: touch.clientX - dragStart.current.x,
-      y: touch.clientY - dragStart.current.y
-    });
-  };
-
-  const handleTouchEnd = () => {
-    setIsDragging(false);
-  };
-
   const handleCropSave = () => {
     const img = imgRef.current;
     if (!img || !imageFile) return;
@@ -185,23 +164,25 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     const drawX = (canvasWidth - drawW) / 2 + pan.x;
     const drawY = (canvasHeight - drawH) / 2 + pan.y;
 
-    // Calculate crop area relative to original image source
-    const srcX = Math.max(0, (cropX - drawX) / scale);
-    const srcY = Math.max(0, (cropY - drawY) / scale);
-    const srcW = Math.min(img.width - srcX, cropW / scale);
-    const srcH = Math.min(img.height - srcY, cropH / scale);
-
-    // Render high-res output canvas
+    // Render high-res output canvas with 1:1 preview crop mapping (avoids aspect distortion on edge pan/zoom)
     const outputCanvas = document.createElement('canvas');
     const outW = aspectRatio >= 2 ? 1200 : 600;
-    const outH = outW / (aspectRatio || 1);
+    const outH = Math.round(outW / (aspectRatio || 1));
     outputCanvas.width = outW;
     outputCanvas.height = outH;
 
     const outCtx = outputCanvas.getContext('2d');
     if (!outCtx) return;
 
-    outCtx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, outW, outH);
+    const outRatio = outW / cropW;
+    outCtx.clearRect(0, 0, outW, outH);
+    outCtx.drawImage(
+      img,
+      (drawX - cropX) * outRatio,
+      (drawY - cropY) * outRatio,
+      drawW * outRatio,
+      drawH * outRatio
+    );
 
     outputCanvas.toBlob((blob) => {
       if (!blob) return;
@@ -252,15 +233,12 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
           Touch/drag the image to adjust position and use the slider to zoom in or out before saving.
         </p>
 
-        {/* Interactive Canvas Viewport with Touch & Pointer Support */}
+        {/* Interactive Canvas Viewport with Pointer Support (Mouse + Touch) */}
         <div
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
           style={{
             width: '100%',
             aspectRatio: '4 / 3',

@@ -1,6 +1,6 @@
 import React from 'react';
 import { ShieldCheck, FileText, Globe, Mail, Calendar, Server } from 'lucide-react';
-import { isSafeUrl } from '../../utils/sanitize';
+import { isSafeUrl } from '../../utils/urlValidation';
 
 export interface LegalSection {
   heading: string;

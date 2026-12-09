@@ -1,68 +1,59 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { User, Palette, Settings, Shield, LogOut, LogIn, UserPlus, Users, Menu, X, MessageSquare } from 'lucide-react';
+import { useBranding } from '../../context/BrandingContext';
+import { useRealtime } from '../../context/RealtimeContext';
+import { User, Palette, Settings, Shield, LogOut, LogIn, UserPlus, Users, Menu, X, MessageSquare, Megaphone, FolderOpen } from 'lucide-react';
 import { NotificationDropdown } from './NotificationDropdown';
 
 export const Navbar: React.FC = () => {
-  const { user, token, logout } = useAuth();
+  const { user, logout } = useAuth();
+  const { appName, logoUrl, features } = useBranding();
+  const { subscribe } = useRealtime();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [appName, setAppName] = useState('WebNook');
-  const [logoUrl, setLogoUrl] = useState('/branding/logo.png');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [unreadMsgCount, setUnreadMsgCount] = useState(0);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch('/api/branding/public')
+  const blockedByTerms = Boolean(user?.requires_terms_acceptance);
+
+  const checkUnread = useCallback(() => {
+    if (!user || blockedByTerms || document.hidden) return;
+    fetch('/api/messages/unread-count', { credentials: 'same-origin' })
       .then(res => res.json())
       .then(data => {
-        if (data.app_name) setAppName(data.app_name);
-        if (data.logo_url) setLogoUrl(data.logo_url);
-        
-        // Dynamically set Favicon
-        const favicon = document.getElementById('favicon') as HTMLLinkElement;
-        if (favicon && data.logo_url) {
-          favicon.href = data.logo_url;
+        if (data && typeof data.unread_count === 'number') {
+          setUnreadMsgCount(data.unread_count);
         }
       })
-      .catch(err => console.error(err));
-  }, []);
+      .catch(() => {});
+  }, [user, blockedByTerms]);
 
-  // Poll unread messages count
-  const blockedByTerms = Boolean(user?.requires_terms_acceptance);
   useEffect(() => {
-    if (!token || !user || blockedByTerms) {
+    if (!user || blockedByTerms) {
       setUnreadMsgCount(0);
       return;
     }
-    const checkUnread = () => {
-      if (document.hidden) return;
-      fetch('/api/messages/unread-count', {
-        headers: { Authorization: `Bearer ${token}` }
-      })
-        .then(res => res.json())
-        .then(data => {
-          if (data && typeof data.unread_count === 'number') {
-            setUnreadMsgCount(data.unread_count);
-          }
-        })
-        .catch(() => {});
-    };
 
     checkUnread();
-    const interval = setInterval(checkUnread, 5000);
+
+    const unsubNewMsg = subscribe('message:new', () => checkUnread());
+    const unsubConvUpd = subscribe('conversation:updated', () => checkUnread());
+    const unsubReconnect = subscribe('reconnect', () => checkUnread());
+
     const onVisibility = () => {
       if (!document.hidden) checkUnread();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      clearInterval(interval);
+      unsubNewMsg();
+      unsubConvUpd();
+      unsubReconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [token, user, blockedByTerms, location.pathname]);
+  }, [user, blockedByTerms, checkUnread, subscribe]);
 
   // Close mobile menu when route changes
   useEffect(() => {
@@ -117,6 +108,12 @@ export const Navbar: React.FC = () => {
                   </span>
                 )}
               </Link>
+              {features.bulletins_enabled && (
+                <Link to="/bulletins" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Megaphone size={18} />
+                  <span>Bulletins</span>
+                </Link>
+              )}
               <Link to="/friends" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <Users size={18} />
                 <span>Friends</span>
@@ -125,6 +122,12 @@ export const Navbar: React.FC = () => {
                 <Palette size={18} />
                 <span>Customizer</span>
               </Link>
+              {features.media_library_enabled && (
+                <Link to="/media" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <FolderOpen size={18} />
+                  <span>Media</span>
+                </Link>
+              )}
               <Link to="/settings" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <Settings size={18} />
                 <span>Settings</span>
@@ -138,7 +141,7 @@ export const Navbar: React.FC = () => {
             </>
           ) : user && blockedByTerms ? (
             <button
-              onClick={() => { logout(); navigate('/'); }}
+              onClick={async () => { await logout(); navigate('/'); }}
               className="btn-secondary"
               style={{ padding: '0.4rem 0.8rem', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
             >
@@ -166,7 +169,7 @@ export const Navbar: React.FC = () => {
         {user && !blockedByTerms && (
           <div className="webnook-nav-links-desktop">
             <button
-              onClick={() => { logout(); navigate('/login'); }}
+              onClick={async () => { await logout(); navigate('/login'); }}
               className="btn-secondary"
               style={{ padding: '0.4rem 0.8rem', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
             >
@@ -187,7 +190,6 @@ export const Navbar: React.FC = () => {
             {isMobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
 
-          {/* Mobile Dropdown Menu */}
           {isMobileMenuOpen && (
             <div
               style={{
@@ -224,6 +226,12 @@ export const Navbar: React.FC = () => {
                       </span>
                     )}
                   </Link>
+                  {features.bulletins_enabled && (
+                    <Link to="/bulletins" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 0.8rem' }}>
+                      <Megaphone size={18} color="var(--accent-color)" />
+                      <span>Bulletins</span>
+                    </Link>
+                  )}
                   <Link to="/friends" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 0.8rem' }}>
                     <Users size={18} color="var(--accent-color)" />
                     <span>Friends</span>
@@ -232,6 +240,12 @@ export const Navbar: React.FC = () => {
                     <Palette size={18} color="var(--accent-color)" />
                     <span>Customizer</span>
                   </Link>
+                  {features.media_library_enabled && (
+                    <Link to="/media" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 0.8rem' }}>
+                      <FolderOpen size={18} color="var(--accent-color)" />
+                      <span>Media Library</span>
+                    </Link>
+                  )}
                   <Link to="/settings" className="nav-item" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 0.8rem' }}>
                     <Settings size={18} color="var(--accent-color)" />
                     <span>Settings</span>
@@ -244,7 +258,7 @@ export const Navbar: React.FC = () => {
                   )}
                   <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.2rem 0' }} />
                   <button
-                    onClick={() => { setIsMobileMenuOpen(false); logout(); navigate('/login'); }}
+                    onClick={async () => { setIsMobileMenuOpen(false); await logout(); navigate('/login'); }}
                     className="btn-secondary"
                     style={{ width: '100%', justifyContent: 'flex-start', padding: '0.6rem 0.8rem', fontSize: '0.9rem' }}
                   >
@@ -254,7 +268,7 @@ export const Navbar: React.FC = () => {
                 </>
               ) : user && blockedByTerms ? (
                 <button
-                  onClick={() => { setIsMobileMenuOpen(false); logout(); navigate('/'); }}
+                  onClick={async () => { setIsMobileMenuOpen(false); await logout(); navigate('/'); }}
                   className="btn-secondary"
                   style={{ width: '100%', justifyContent: 'flex-start', padding: '0.6rem 0.8rem', fontSize: '0.9rem' }}
                 >

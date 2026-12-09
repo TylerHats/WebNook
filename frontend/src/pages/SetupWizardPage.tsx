@@ -43,9 +43,10 @@ export const SetupWizardPage: React.FC = () => {
     setIsSubmitting(true);
 
     try {
-      // 1. Submit OOBE Initialization data
+      // 1. Submit OOBE Initialization data (sets HttpOnly session cookie)
       const initRes = await fetch('/api/setup/initialize', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           app_name: appName,
@@ -64,19 +65,23 @@ export const SetupWizardPage: React.FC = () => {
         return;
       }
 
-      // 2. Upload custom logo file if selected
-      if (logoFile && initData.token) {
+      // 2. Upload custom logo file if selected (relies on HttpOnly cookie set above)
+      if (logoFile) {
         const formData = new FormData();
         formData.append('logo', logoFile);
-        await fetch('/api/admin/branding/logo', {
+        const logoRes = await fetch('/api/admin/branding/logo', {
           method: 'POST',
-          headers: { Authorization: `Bearer ${initData.token}` },
+          credentials: 'same-origin',
           body: formData
         });
+        if (!logoRes.ok) {
+          const logoErr = await logoRes.json().catch(() => ({}));
+          showToast(logoErr.error || 'Setup saved, but custom logo upload failed', 'info');
+        }
       }
 
       // 3. Log admin in & hard redirect to Home Page
-      login(initData.token, initData.user);
+      login(initData.user);
       showToast('OOBE Setup wizard completed successfully!', 'success');
       window.location.href = '/';
     } catch (err) {

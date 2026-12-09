@@ -1,37 +1,68 @@
-import React, { useState, useEffect } from 'react';
+import React, { Component, Suspense, lazy, useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { BrandingProvider, useBranding } from './context/BrandingContext';
+import { RealtimeProvider } from './context/RealtimeContext';
 import { ToastProvider } from './context/ToastContext';
 import { PWAProvider } from './context/PWAContext';
-import { PWAInstallBanner } from './components/ui/PWAInstallBanner';
 import { Navbar } from './components/ui/Navbar';
 import { TermsAcceptanceGate } from './components/ui/TermsAcceptanceGate';
-import { HomePage } from './pages/HomePage';
-import { NookViewPage } from './pages/NookViewPage';
-import { NookCustomizerPage } from './pages/NookCustomizerPage';
-import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage } from './pages/AuthPages';
-import { AccountSettingsPage } from './pages/AccountSettingsPage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
-import { SetupWizardPage } from './pages/SetupWizardPage';
-import { VerifyEmailPage } from './pages/VerifyEmailPage';
-import { UserOnboardingPage } from './pages/UserOnboardingPage';
-import { FriendsPage } from './pages/FriendsPage';
-import { MessagesPage } from './pages/MessagesPage';
-import { LegalPage } from './pages/LegalPage';
 import { Sparkles } from 'lucide-react';
+
+const HomePage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.HomePage })));
+const NookViewPage = lazy(() => import('./pages/NookViewPage').then(m => ({ default: m.NookViewPage })));
+const NookCustomizerPage = lazy(() => import('./pages/NookCustomizerPage').then(m => ({ default: m.NookCustomizerPage })));
+const LoginPage = lazy(() => import('./pages/AuthPages').then(m => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import('./pages/AuthPages').then(m => ({ default: m.RegisterPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then(m => ({ default: m.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('./pages/AuthPages').then(m => ({ default: m.ResetPasswordPage })));
+const AccountSettingsPage = lazy(() => import('./pages/AccountSettingsPage').then(m => ({ default: m.AccountSettingsPage })));
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage })));
+const SetupWizardPage = lazy(() => import('./pages/SetupWizardPage').then(m => ({ default: m.SetupWizardPage })));
+const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage').then(m => ({ default: m.VerifyEmailPage })));
+const UserOnboardingPage = lazy(() => import('./pages/UserOnboardingPage').then(m => ({ default: m.UserOnboardingPage })));
+const FriendsPage = lazy(() => import('./pages/FriendsPage').then(m => ({ default: m.FriendsPage })));
+const MessagesPage = lazy(() => import('./pages/MessagesPage').then(m => ({ default: m.MessagesPage })));
+const LegalPage = lazy(() => import('./pages/LegalPage').then(m => ({ default: m.LegalPage })));
+const BulletinsPage = lazy(() => import('./pages/BulletinsPage').then(m => ({ default: m.BulletinsPage })));
+const MediaLibraryPage = lazy(() => import('./pages/MediaLibraryPage').then(m => ({ default: m.MediaLibraryPage })));
+
+class ErrorBoundary extends Component<{ children: React.ReactNode }, { hasError: boolean }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error: Error) {
+    console.error('Unhandled UI ErrorBoundary:', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="glass-card" style={{ maxWidth: '480px', margin: '5rem auto', padding: '2.5rem', textAlign: 'center' }}>
+          <h2 style={{ marginBottom: '0.75rem' }}>Something went wrong</h2>
+          <p style={{ opacity: 0.78, marginBottom: '1.5rem' }}>
+            An unexpected rendering error occurred. Refreshing the page usually fixes this.
+          </p>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => window.location.reload()}
+          >
+            Reload Page
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const DocumentTitleHandler: React.FC = () => {
   const location = useLocation();
-  const [appName, setAppName] = useState('WebNook');
-
-  useEffect(() => {
-    fetch('/api/branding/public')
-      .then(res => res.json())
-      .then(data => {
-        if (data.app_name) setAppName(data.app_name);
-      })
-      .catch(() => {});
-  }, []);
+  const { appName } = useBranding();
 
   useEffect(() => {
     const p = location.pathname;
@@ -41,6 +72,10 @@ const DocumentTitleHandler: React.FC = () => {
       document.title = `Messages | ${appName}`;
     } else if (p === '/friends') {
       document.title = `Friends | ${appName}`;
+    } else if (p === '/bulletins') {
+      document.title = `Bulletins | ${appName}`;
+    } else if (p === '/media') {
+      document.title = `Media Library | ${appName}`;
     } else if (p === '/customize') {
       document.title = `Customizer | ${appName}`;
     } else if (p === '/settings') {
@@ -124,24 +159,45 @@ const AppRoutes: React.FC = () => {
         </main>
       ) : (
         <main style={{ flex: 1 }}>
-          <Routes>
-            <Route path="/setup" element={<SetupWizardPage />} />
-            <Route path="/verify-email" element={<VerifyEmailPage />} />
-            <Route path="/onboarding" element={<UserOnboardingPage />} />
-            <Route path="/" element={<HomePage />} />
-            <Route path="/nook/:username" element={<NookViewPage />} />
-            <Route path="/messages" element={<MessagesPage />} />
-            <Route path="/friends" element={<FriendsPage />} />
-            <Route path="/customize" element={<NookCustomizerPage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            <Route path="/reset-password" element={<ResetPasswordPage />} />
-            <Route path="/terms" element={<LegalPage defaultTab="terms" />} />
-            <Route path="/privacy" element={<LegalPage defaultTab="privacy" />} />
-            <Route path="/settings" element={<AccountSettingsPage />} />
-            <Route path="/admin" element={<AdminDashboardPage />} />
-          </Routes>
+          <Suspense
+            fallback={
+              <div style={{ textAlign: 'center', padding: '4rem', opacity: 0.7 }}>
+                <Sparkles size={28} className="animate-spin" style={{ margin: '0 auto 0.75rem' }} />
+                <p>Loading page...</p>
+              </div>
+            }
+          >
+            <Routes>
+              <Route path="/setup" element={<SetupWizardPage />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+              <Route path="/onboarding" element={<UserOnboardingPage />} />
+              <Route path="/" element={<HomePage />} />
+              <Route path="/nook/:username" element={<NookViewPage />} />
+              <Route path="/messages" element={<MessagesPage />} />
+              <Route path="/friends" element={<FriendsPage />} />
+              <Route path="/bulletins" element={<BulletinsPage />} />
+              <Route path="/media" element={<MediaLibraryPage />} />
+              <Route path="/customize" element={<NookCustomizerPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/terms" element={<LegalPage defaultTab="terms" />} />
+              <Route path="/privacy" element={<LegalPage defaultTab="privacy" />} />
+              <Route path="/settings" element={<AccountSettingsPage />} />
+              <Route path="/admin" element={<AdminDashboardPage />} />
+              <Route
+                path="*"
+                element={
+                  <div className="glass-card" style={{ maxWidth: '500px', margin: '5rem auto', padding: '2.5rem', textAlign: 'center' }}>
+                    <h1 style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>404</h1>
+                    <p style={{ opacity: 0.8, marginBottom: '1.5rem' }}>The page you are looking for does not exist.</p>
+                    <Link to="/" className="btn-primary" style={{ textDecoration: 'none' }}>Return Home</Link>
+                  </div>
+                }
+              />
+            </Routes>
+          </Suspense>
         </main>
       )}
       {showFooter && (
@@ -169,15 +225,20 @@ const AppRoutes: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <AuthProvider>
-      <PWAProvider>
-        <ToastProvider>
-          <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-            <AppRoutes />
-            <PWAInstallBanner />
-          </BrowserRouter>
-        </ToastProvider>
-      </PWAProvider>
-    </AuthProvider>
+    <BrandingProvider>
+      <AuthProvider>
+        <RealtimeProvider>
+          <PWAProvider>
+            <ToastProvider>
+              <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                <ErrorBoundary>
+                  <AppRoutes />
+                </ErrorBoundary>
+              </BrowserRouter>
+            </ToastProvider>
+          </PWAProvider>
+        </RealtimeProvider>
+      </AuthProvider>
+    </BrandingProvider>
   );
 };

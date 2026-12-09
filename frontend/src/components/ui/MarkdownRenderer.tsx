@@ -1,5 +1,5 @@
 import React from 'react';
-import { isSafeUrl } from '../../utils/sanitize';
+import { isSafeUrl } from '../../utils/urlValidation';
 
 interface MarkdownRendererProps {
   content: string;
@@ -17,7 +17,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, sty
   const renderInline = (text: string) => {
     // Regex matching inline formatting tokens
     // Order: Images, Links, Bold, Italic, Code
-    const parts = text.split(/(!\[.*?\]\(.*?\)|\[.*?\]\(.*?\)\s*|\*\*.*?\*\*|\*.*?\*|`.*?`)/g);
+    const parts = text.split(/(!\[.*?\]\(.*?\)|\[.*?\]\(.*?\)|\*\*.*?\*\*|\*.*?\*|`.*?`)/g);
 
     return parts.map((part, idx) => {
       if (!part) return null;

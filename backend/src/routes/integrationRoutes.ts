@@ -1,23 +1,73 @@
 import { Router, Request, Response } from 'express';
 import { queryOne, execute } from '../db/connection';
+import { authenticateToken } from '../middleware/authMiddleware';
 import { sendIntegrationErrorEmail } from '../services/emailService';
 import { createRateLimiter } from '../utils/security';
 import https from 'https';
 import http from 'http';
 import net from 'net';
+import dns from 'dns';
 
 const router = Router();
 router.use(createRateLimiter({ windowMs: 60 * 1000, max: 60, message: 'Too many integration lookup requests. Please slow down.' }));
 
 const MAX_EXTERNAL_BYTES = 2 * 1024 * 1024;
 const EXTERNAL_TIMEOUT_MS = 8000;
+const STEAM_CACHE_TTL_MS = 3 * 60 * 1000;
+const STEAM_CACHE_MAX = 500;
+
+const steamLookupCache = new Map<string, { data: any; expiresAt: number }>();
+let cachedSpotifyToken: { accessToken: string; expiresAt: number; key: string } | null = null;
+let knownSteamStatus: 'connected' | 'broken' | null = null;
+let knownSteamErrors = 0;
+
+function isPrivateOrReservedIp(ipRaw: string): boolean {
+  const ip = ipRaw.trim().toLowerCase();
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return (
+      a === 10 ||
+      a === 127 ||
+      a === 0 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    );
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === '::' || ip === '::1' || ip.startsWith('fe80:') || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('ff')) {
+      return true;
+    }
+    if (ip.startsWith('::ffff:')) {
+      const tail = ip.slice('::ffff:'.length);
+      if (net.isIPv4(tail)) {
+        return isPrivateOrReservedIp(tail);
+      }
+      const hexParts = tail.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (Number.isFinite(hi) && Number.isFinite(lo)) {
+          const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+          return isPrivateOrReservedIp(ipv4);
+        }
+      }
+      return true;
+    }
+  }
+  return false;
+}
 
 function isSafeExternalUrl(urlStr: string): URL | null {
   try {
     const parsed = new URL(urlStr);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    const host = parsed.hostname.toLowerCase();
+    const rawHost = parsed.hostname.toLowerCase();
+    const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
     if (
+      !host ||
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '::1' ||
@@ -27,13 +77,7 @@ function isSafeExternalUrl(urlStr: string): URL | null {
     ) {
       return null;
     }
-    if (net.isIPv4(host)) {
-      const [a, b] = host.split('.').map(Number);
-      if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) {
-        return null;
-      }
-    }
-    if (net.isIPv6(host) && (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host === '::1')) {
+    if ((net.isIPv4(host) || net.isIPv6(host)) && isPrivateOrReservedIp(host)) {
       return null;
     }
     return parsed;
@@ -42,18 +86,37 @@ function isSafeExternalUrl(urlStr: string): URL | null {
   }
 }
 
-// Helper HTTP/HTTPS text getter with timeout, size cap & safe redirect limit
-function fetchText(urlStr: string, headers: Record<string, string> = {}, redirectCount = 0): Promise<string> {
+async function resolveSafeExternalUrl(urlStr: string): Promise<URL> {
+  const parsed = isSafeExternalUrl(urlStr);
+  if (!parsed) {
+    throw new Error('Disallowed external URL');
+  }
+  const host = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
+    ? parsed.hostname.slice(1, -1)
+    : parsed.hostname;
+  if (!net.isIPv4(host) && !net.isIPv6(host)) {
+    const addrs = await dns.promises.lookup(host, { all: true });
+    if (!addrs || addrs.length === 0) {
+      throw new Error('Hostname lookup returned no addresses');
+    }
+    for (const entry of addrs) {
+      if (isPrivateOrReservedIp(entry.address)) {
+        throw new Error('Disallowed private/internal DNS resolution');
+      }
+    }
+  }
+  return parsed;
+}
+
+// Helper HTTP/HTTPS text getter with timeout, size cap, DNS SSRF check & safe redirect limit
+async function fetchText(urlStr: string, headers: Record<string, string> = {}, redirectCount = 0): Promise<string> {
+  if (redirectCount > 5) {
+    throw new Error('Too many redirects');
+  }
+
+  const parsedUrl = await resolveSafeExternalUrl(urlStr);
+
   return new Promise((resolve, reject) => {
-    if (redirectCount > 5) {
-      return reject(new Error('Too many redirects'));
-    }
-
-    const parsedUrl = isSafeExternalUrl(urlStr);
-    if (!parsedUrl) {
-      return reject(new Error('Disallowed external URL'));
-    }
-
     const defaultHeaders = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -94,12 +157,13 @@ function fetchJson(url: string, headers: Record<string, string> = {}): Promise<a
   return fetchText(url, headers).then(text => JSON.parse(text));
 }
 
-function postForm(urlStr: string, bodyObj: Record<string, string>, headers: Record<string, string> = {}): Promise<string> {
+async function postForm(urlStr: string, bodyObj: Record<string, string>, headers: Record<string, string> = {}): Promise<string> {
+  const url = await resolveSafeExternalUrl(urlStr);
+  if (url.protocol !== 'https:') {
+    throw new Error('Disallowed external POST URL');
+  }
+
   return new Promise((resolve, reject) => {
-    const url = isSafeExternalUrl(urlStr);
-    if (!url || url.protocol !== 'https:') {
-      return reject(new Error('Disallowed external POST URL'));
-    }
     const postData = new URLSearchParams(bodyObj).toString();
     const req = https.request({
       hostname: url.hostname,
@@ -141,7 +205,13 @@ function postForm(urlStr: string, bodyObj: Record<string, string>, headers: Reco
  * - Profile URL: https://steamcommunity.com/id/TylerHats/ or https://steamcommunity.com/profiles/76561198000000000
  */
 function parseSteamInput(input: string): { type: 'steamid64' | 'vanity'; value: string } {
-  let raw = decodeURIComponent(input).trim();
+  let raw = input;
+  try {
+    raw = decodeURIComponent(input);
+  } catch {
+    raw = input;
+  }
+  raw = raw.trim();
 
   // Strip trailing slashes and common query params
   raw = raw.replace(/\?.*$/, '').replace(/\/+$/, '');
@@ -218,12 +288,17 @@ async function resolveSteamHandle(input: string, apiKey?: string): Promise<{ ste
           }
         }, (res) => {
           const rawCookies = res.headers['set-cookie'] || [];
+          res.resume();
           let sid = '';
           for (const c of rawCookies) {
             const m = c.match(/sessionid=([a-zA-Z0-9]+)/);
             if (m) sid = m[1];
           }
           resolve({ sessionid: sid, cookies: rawCookies });
+        });
+        req.setTimeout(EXTERNAL_TIMEOUT_MS, () => {
+          req.destroy();
+          resolve({ sessionid: '', cookies: [] });
         });
         req.on('error', () => resolve({ sessionid: '', cookies: [] }));
       });
@@ -293,6 +368,27 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
     const apiKeyRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "steam_api_key"');
     const apiKey = apiKeyRow?.value;
 
+    const steamCacheKey = `${parsedInput.type}:${parsedInput.value.toLowerCase()}:${apiKey ? '1' : '0'}`;
+    const cachedSteam = steamLookupCache.get(steamCacheKey);
+    if (cachedSteam && cachedSteam.expiresAt > Date.now()) {
+      return res.json(cachedSteam.data);
+    }
+
+    const cacheAndSendSteam = (payload: any) => {
+      if (steamLookupCache.size >= STEAM_CACHE_MAX) {
+        const now = Date.now();
+        for (const [k, v] of steamLookupCache.entries()) {
+          if (v.expiresAt <= now) steamLookupCache.delete(k);
+        }
+        if (steamLookupCache.size >= STEAM_CACHE_MAX) {
+          const oldest = steamLookupCache.keys().next().value;
+          if (oldest !== undefined) steamLookupCache.delete(oldest);
+        }
+      }
+      steamLookupCache.set(steamCacheKey, { data: payload, expiresAt: Date.now() + STEAM_CACHE_TTL_MS });
+      return res.json(payload);
+    };
+
     let targetSteamId64 = parsedInput.type === 'steamid64' ? parsedInput.value : '';
 
     // Perform multi-stage resolution to find 64-bit Steam ID from vanity or display name
@@ -306,11 +402,11 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
     if (apiKey) {
       try {
         if (targetSteamId64) {
+          const playerRes = await fetchJson(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${apiKey}&steamids=${targetSteamId64}`);
           const recentRes = await fetchJson(`https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v0001/?key=${apiKey}&steamid=${targetSteamId64}&format=json`).catch(() => ({}));
           const ownedRes = await fetchJson(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?key=${apiKey}&steamid=${targetSteamId64}&include_appinfo=true&include_played_free_games=true&format=json`).catch(() => ({}));
-          const playerRes = await fetchJson(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${apiKey}&steamids=${targetSteamId64}`).catch(() => ({}));
 
-          const player = playerRes.response?.players?.[0];
+          const player = playerRes?.response?.players?.[0];
           const recentGamesRaw = recentRes.response?.games || [];
           const ownedGamesRaw = ownedRes.response?.games || [];
 
@@ -420,11 +516,14 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
           }
 
           if (player) {
-            // Reset consecutive error counters on success
-            await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['steam_consecutive_errors', '0']);
-            await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['steam_api_status', 'connected']);
+            if (knownSteamErrors !== 0 || knownSteamStatus !== 'connected') {
+              knownSteamErrors = 0;
+              knownSteamStatus = 'connected';
+              await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['steam_consecutive_errors', '0']);
+              await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['steam_api_status', 'connected']);
+            }
 
-            return res.json({
+            return cacheAndSendSteam({
               player: {
                 personaName: player.personaname,
                 avatar: player.avatarfull || player.avatarmedium || player.avatar || '/branding/default_avatar.svg',
@@ -442,9 +541,11 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
       } catch (apiErr: any) {
         console.warn('Steam Web API error, falling back to public XML/HTML scrape:', apiErr?.message);
         const errCountRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "steam_consecutive_errors"');
-        const newCount = (parseInt(errCountRow?.value || '0', 10)) + 1;
+        const newCount = (parseInt(errCountRow?.value || '0', 10) || 0) + 1;
+        knownSteamErrors = newCount;
         await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['steam_consecutive_errors', String(newCount)]);
-        if (newCount >= 3) {
+        if (newCount >= 3 && knownSteamStatus !== 'broken') {
+          knownSteamStatus = 'broken';
           await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['steam_api_status', 'broken']);
           sendIntegrationErrorEmail('Steam Web API', apiErr?.message || 'Repeated Steam Web API request failures');
         }
@@ -590,7 +691,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
         ? `https://steamcommunity.com/profiles/${resolvedSteamId64}`
         : `https://steamcommunity.com/id/${encodeURIComponent(parsedInput.value)}`;
 
-      return res.json({
+      return cacheAndSendSteam({
         player: {
           personaName,
           avatar,
@@ -632,7 +733,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Spotify Catalog Track Search (Client Credentials)
 // ----------------------------------------------------
-router.get('/spotify/search', async (req: Request, res: Response) => {
+router.get('/spotify/search', authenticateToken, async (req: Request, res: Response) => {
   try {
     const q = (req.query.q as string || '').trim();
     if (!q) return res.json({ tracks: [] });
@@ -653,19 +754,32 @@ router.get('/spotify/search', async (req: Request, res: Response) => {
       });
     }
 
-    const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-    const tokenText = await postForm(
-      'https://accounts.spotify.com/api/token',
-      { grant_type: 'client_credentials' },
-      { 'Authorization': `Basic ${authHeader}` }
-    );
+    const tokenCacheKey = `${clientId}:${clientSecret}`;
+    let accessToken = '';
+    if (cachedSpotifyToken && cachedSpotifyToken.key === tokenCacheKey && cachedSpotifyToken.expiresAt > Date.now()) {
+      accessToken = cachedSpotifyToken.accessToken;
+    } else {
+      const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+      const tokenText = await postForm(
+        'https://accounts.spotify.com/api/token',
+        { grant_type: 'client_credentials' },
+        { 'Authorization': `Basic ${authHeader}` }
+      );
 
-    const tokenData = JSON.parse(tokenText);
-    if (!tokenData.access_token) throw new Error('Spotify auth failed');
+      const tokenData = JSON.parse(tokenText);
+      if (!tokenData.access_token) throw new Error('Spotify auth failed');
+      accessToken = tokenData.access_token;
+      const ttlMs = Math.max(30, (Number(tokenData.expires_in) || 3600) - 60) * 1000;
+      cachedSpotifyToken = {
+        accessToken,
+        expiresAt: Date.now() + ttlMs,
+        key: tokenCacheKey
+      };
+    }
 
     const searchUrl = `https://api.spotify.com/v1/search?type=track&limit=10&q=${encodeURIComponent(q)}`;
     const searchData = await fetchJson(searchUrl, {
-      'Authorization': `Bearer ${tokenData.access_token}`
+      'Authorization': `Bearer ${accessToken}`
     });
 
     const tracks = (searchData.tracks?.items || []).map((item: any) => ({
@@ -686,7 +800,7 @@ router.get('/spotify/search', async (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Open Library Book Search Proxy (Zero API Key Needed!)
 // ----------------------------------------------------
-router.get('/books/search', async (req: Request, res: Response) => {
+router.get('/books/search', authenticateToken, async (req: Request, res: Response) => {
   try {
     const q = (req.query.q as string || '').trim();
     if (!q) return res.json({ books: [] });
@@ -719,7 +833,7 @@ router.get('/books/search', async (req: Request, res: Response) => {
 // ----------------------------------------------------
 // Movies & TV Show Search Proxy (TMDB / OMDb)
 // ----------------------------------------------------
-router.get('/movies/search', async (req: Request, res: Response) => {
+router.get('/movies/search', authenticateToken, async (req: Request, res: Response) => {
   try {
     const q = (req.query.q as string || '').trim();
     if (!q) return res.json({ results: [] });

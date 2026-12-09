@@ -4,15 +4,16 @@ Administrators (`role === 'admin'`) can manage users, whitelabel branding, SMTP 
 
 ## Key Admin Tabs
 
-- **Metrics & Announcements:** View user, Nook, message, and storage statistics, broadcast system announcements, or reply directly in private Bug Reports & Support streams.
-- **Users:** Inspect user status and accepted legal policy version (`v1.0`, `Outdated`, `Pending`), toggle admin roles, disable/re-enable accounts (immediately enforced on active JWT sessions), trigger password reset links, or delete accounts cleanly.
-- **Config:**
-  - **Whitelabel Branding:** Customize **Application Name**, **Public Site URL** (with a one-click **Use Current Origin** button), and upload a custom PNG/JPG/WebP/GIF logo.
-  - **SMTP Mail Engine:** Configure host, port, credentials, sender address, TLS mode, optional self-signed certificate allowance for local/homelab relays, and send test emails.
-  - **Password Complexity Policy:** Configure minimum length and uppercase/lowercase/number/special character requirements enforced across setup, registration, and password resets.
-  - **Terms & Privacy Policy Generator:** Set operator details, legal contact email, jurisdiction, minimum age, custom terms/privacy addenda, and publish new versions to re-prompt all users.
-  - **Compressed Backup & Restore Suite:** Create on-demand or scheduled (hourly/daily/weekly) `.tar.gz` backups with configurable retention limits containing `webnook.db`, custom branding, and uploads. Downloads use authenticated `Authorization` header fetches, and restores automatically run `PRAGMA wal_checkpoint(TRUNCATE)` and schema migrations.
+- **Metrics & Announcements:** View user, Nook, message, and storage statistics, scan or clean up unreferenced/unindexed disk uploads (`Orphan Scanner`), broadcast system announcements, or reply directly in private Bug Reports threads (`type = 'bug_reports'`).
+- **Users & Invites:**
+  - Inspect user status and accepted legal policy version (`v1.0`, `Outdated`, `Pending`), toggle admin roles (with sole-admin self-demote/delete protection), disable accounts, trigger password resets, revoke all active user sessions immediately, or delete accounts cleanly while preserving shared group chat avatars.
+  - Toggle **Invite-Only Registration** and generate expiring invite codes with custom labels, single-use/capped limits, or unlimited uses (`max_uses = 0`), plus copy invite links, revoke codes, or permanently delete them (`?hard=true`).
+- **Config & Feature Modules:**
+  - **Whitelabel Branding & Feature Toggles:** Customize **Application Name**, **Public Site URL**, custom logo, per-user **Media Storage Quota (MB)**, and toggle optional **Friend Bulletins**, **Home Activity Feed**, and **Personal Media Library** modules.
+  - **SMTP Mail Engine:** Configure host, port, credentials, sender address, TLS mode, optional self-signed certificate allowance, and test email delivery.
+  - **Password Complexity & Legal Policy Generators:** Configure password rules, operator/policy metadata, custom addenda, and policy version bumps.
+  - **Atomic Backup & Restore Suite:** Create on-demand or scheduled `.tar.gz` backups with configurable retention limits containing `webnook.db`, custom branding, and uploads. Cookie-authenticated downloads stream directly without query tokens; restores validate archives with strict `tar.Parser`, drain active DB handles, atomically swap `webnook.db`, disconnect active SSE clients, and run pending schema migrations cleanly.
   - **Factory Reset / Wipe:** Full reset confirmation returning a test instance back to the OOBE setup wizard.
-- **Integrations:** Configure & test Spotify OAuth credentials, Steam Web API key, TMDB v3 API key, and Apple Music status.
-- **Self-Updater:** Check for `stable`, `beta`, or `alpha` releases/commits (comparing semver cleanly so Docker image upgrades are accurately detected).
+- **Integrations:** Configure & test Spotify Client Credentials (Client ID & Client Secret — no OAuth callback URI needed), Steam Web API key, TMDB v3 API key, and Apple Music status.
+- **Channel-Aware Async Self-Updater:** Select `stable`, `beta`, or `alpha` release channels, check semver/commit updates, and apply updates asynchronously (`202 Accepted`) with live status/log polling and automatic `git reset --hard` + asset rebuild rollback on failure.
 

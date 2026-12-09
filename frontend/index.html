@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>WebNook</title>
     <meta name="description" content="A friend-group centric, self-hosted social media platform heavily inspired by MySpace with modern vibes, customizable themes, stickers, and PWA support." />
     
@@ -26,46 +26,5 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          if ('caches' in window) {
-            caches.keys().then((names) => {
-              for (const name of names) caches.delete(name);
-            });
-          }
-          navigator.serviceWorker.register('/sw.js').then((reg) => {
-            reg.update();
-          }).catch((err) => console.log('SW reg error: ', err));
-
-          let refreshing = false;
-          navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (!refreshing) {
-              refreshing = true;
-              window.location.reload();
-            }
-          });
-        });
-      }
-
-      // Emergency self-healing: if an asset fails to load due to MIME mismatch or 404 (obsolete cache)
-      window.addEventListener('error', (event) => {
-        const target = event.target;
-        if (target && (target.tagName === 'LINK' || target.tagName === 'SCRIPT') && (target.src || target.href)) {
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistrations().then((registrations) => {
-              for (const registration of registrations) {
-                registration.unregister();
-              }
-              if ('caches' in window) {
-                caches.keys().then((names) => {
-                  for (const name of names) caches.delete(name);
-                });
-              }
-            });
-          }
-        }
-      }, true);
-    </script>
   </body>
 </html>

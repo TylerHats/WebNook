@@ -38,7 +38,7 @@ export const GuestbookWidget: React.FC<GuestbookWidgetProps> = ({
   nookTheme,
   themeSoundsEnabled = true
 }) => {
-  const { user, token } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
   const [entries, setEntries] = useState<GuestbookEntry[]>([]);
   const [newComment, setNewComment] = useState('');
@@ -61,10 +61,7 @@ export const GuestbookWidget: React.FC<GuestbookWidgetProps> = ({
   const defaultReaction = user?.default_reaction || '❤️';
 
   const loadEntries = () => {
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
-    fetch(`/api/social/guestbook/${nookUsername}`, { headers })
+    fetch(`/api/social/guestbook/${encodeURIComponent(nookUsername)}`, { credentials: 'same-origin' })
       .then(res => res.json())
       .then(data => {
         if (data.entries) setEntries(data.entries);
@@ -74,19 +71,19 @@ export const GuestbookWidget: React.FC<GuestbookWidgetProps> = ({
 
   useEffect(() => {
     loadEntries();
-  }, [nookUsername, token]);
+  }, [nookUsername, user?.id]);
 
   const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newComment.trim() || !user || !token) return;
+    if (!newComment.trim() || !user) return;
 
     setIsSubmitting(true);
     try {
-      const res = await fetch(`/api/social/guestbook/${nookUsername}`, {
+      const res = await fetch(`/api/social/guestbook/${encodeURIComponent(nookUsername)}`, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({ content: newComment })
       });
@@ -110,11 +107,11 @@ export const GuestbookWidget: React.FC<GuestbookWidgetProps> = ({
   };
 
   const handleDelete = async (entryId: number) => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch(`/api/social/guestbook/entry/${entryId}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       if (res.ok) {
         showToast('Comment deleted', 'info');
@@ -126,15 +123,15 @@ export const GuestbookWidget: React.FC<GuestbookWidgetProps> = ({
   };
 
   const handleToggleReaction = async (entryId: number, emoji: string) => {
-    if (!token || !isOwner) return;
+    if (!user || !isOwner) return;
     setActivePickerEntryId(null);
 
     try {
       const res = await fetch(`/api/social/guestbook/entry/${entryId}/reactions`, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({ emoji })
       });

@@ -2,9 +2,11 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { Request, Response, NextFunction } from 'express';
-import { queryOne } from '../db/connection';
+import sanitizeHtmlLib from 'sanitize-html';
+import { dataDir, queryOne } from '../db/connection';
+import { getCachedSiteUrl, isSettingsCacheLoaded } from '../services/settingsCache';
+import { sandboxCustomCss, sanitizeInlineStyleDeclarations } from './cssSandbox';
 
-const dataDir = process.env.DATA_DIR || path.join(__dirname, '../../data');
 const jwtSecretFilePath = path.join(dataDir, '.jwt_secret');
 let cachedJwtSecret: string | null = null;
 
@@ -38,13 +40,20 @@ export function getJwtSecret(): string {
     fs.writeFileSync(jwtSecretFilePath, generated, { encoding: 'utf8', mode: 0o600 });
     cachedJwtSecret = generated;
     return generated;
-  } catch (err) {
-    // Fallback to an ephemeral secret only if filesystem write fails completely
+  } catch {
     if (!cachedJwtSecret) {
       cachedJwtSecret = crypto.randomBytes(64).toString('hex');
     }
     return cachedJwtSecret;
   }
+}
+
+export function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return req.secure || proto === 'https';
 }
 
 export function parseCookies(cookieHeader?: string): Record<string, string> {
@@ -100,13 +109,10 @@ export function getBaseUrl(req?: Request, configuredSiteUrl?: string): string {
   }
 
   if (req) {
-    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
-      .split(',')[0]
-      .trim()
-      .toLowerCase();
+    const rawProto = String(req.protocol || 'http').trim().toLowerCase();
     const proto = rawProto === 'https' ? 'https' : 'http';
 
-    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    const rawHost = String(req.get('host') || req.headers.host || '')
       .split(',')[0]
       .trim();
     if (rawHost && /^[a-zA-Z0-9._:-]+$/.test(rawHost)) {
@@ -118,6 +124,13 @@ export function getBaseUrl(req?: Request, configuredSiteUrl?: string): string {
 }
 
 export async function getEffectiveBaseUrl(req?: Request): Promise<string> {
+  if (isSettingsCacheLoaded()) {
+    return getBaseUrl(req, getCachedSiteUrl());
+  }
+  const cached = getCachedSiteUrl();
+  if (cached) {
+    return getBaseUrl(req, cached);
+  }
   try {
     const row = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "site_url"');
     return getBaseUrl(req, row?.value);
@@ -176,6 +189,17 @@ export function createRateLimiter(opts: { windowMs: number; max: number; message
     let entry = hits.get(ip);
 
     if (!entry || entry.resetAt <= now) {
+      if (!entry && hits.size >= 10000) {
+        for (const [key, val] of hits.entries()) {
+          if (val.resetAt <= now) {
+            hits.delete(key);
+          }
+        }
+        if (hits.size >= 10000) {
+          const oldestKey = hits.keys().next().value;
+          if (oldestKey !== undefined) hits.delete(oldestKey);
+        }
+      }
       entry = { count: 1, resetAt: now + opts.windowMs };
       hits.set(ip, entry);
     } else {
@@ -221,7 +245,7 @@ export function isSafeUrl(url: string, allowRelative = false, allowMailto = true
 
   if (compact.startsWith('#')) return true;
 
-  if (allowRelative && decoded.startsWith('/') && !decoded.startsWith('//') && !decoded.startsWith('/\\')) {
+  if (allowRelative && decoded.startsWith('/') && !compact.startsWith('//') && !compact.startsWith('/\\')) {
     return true;
   }
 
@@ -236,185 +260,143 @@ export function isSafeUrl(url: string, allowRelative = false, allowMailto = true
   return false;
 }
 
-export function sanitizeCss(css: string): string {
-  if (!css) return '';
-  let out = String(css);
-  let prev = '';
-  let iterations = 0;
+const SPOTIFY_ALLOWED_HOSTS = new Set(['open.spotify.com', 'play.spotify.com']);
+const SPOTIFY_PATH_RE = /^\/(?:intl-[a-z-]+\/)?(?:embed\/)?(track|album|playlist|episode|show)\/([A-Za-z0-9]{10,40})\/?$/;
 
-  while (out !== prev && iterations < 5) {
-    prev = out;
-    iterations++;
-    out = out
-      .replace(/<\s*\/\s*style[^>]*>/gi, '')
-      .replace(/<\s*script[^>]*>/gi, '')
-      .replace(/@import\b[^;]*(;|$)/gi, '')
-      .replace(/expression\s*\(/gi, '/* blocked */(')
-      .replace(/behavior\s*:/gi, '/* blocked */:')
-      .replace(/-moz-binding\s*:/gi, '/* blocked */:')
-      .replace(/javascript\s*:/gi, '/* blocked */:')
-      .replace(/vbscript\s*:/gi, '/* blocked */:')
-      .replace(/data\s*:\s*text\/html/gi, '/* blocked */');
+export function normalizeSpotifyEmbedUrl(raw: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u0020]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    if (!SPOTIFY_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    const match = parsed.pathname.match(SPOTIFY_PATH_RE);
+    if (!match) return null;
+    const [, kind, id] = match;
+    return `https://open.spotify.com/embed/${kind}/${id}?utm_source=generator&theme=0`;
+  } catch {
+    return null;
   }
-
-  // Filter unsafe url(...) references inside CSS
-  out = out.replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (full, quote, rawUrl) => {
-    const trimmed = String(rawUrl || '').trim();
-    if (!trimmed) return 'none';
-    if (isSafeUrl(trimmed, true, false) || /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(trimmed)) {
-      return `url(${quote}${trimmed}${quote})`;
-    }
-    return 'none';
-  });
-
-  return out;
 }
 
-const ALLOWED_HTML_TAGS = new Set([
+const APPLE_ALLOWED_HOSTS = new Set(['music.apple.com', 'embed.music.apple.com']);
+const APPLE_PATH_RE = /^\/[a-z]{2}\/(album|song|playlist|music-video|station)\/[^<>'"\s\\]+$/i;
+
+export function normalizeAppleMusicEmbedUrl(raw: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u0020]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    if (!APPLE_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    if (parsed.pathname.includes('..') || !APPLE_PATH_RE.test(parsed.pathname)) return null;
+
+    const cleanParams = new URLSearchParams();
+    const itemId = parsed.searchParams.get('i');
+    if (itemId && /^[0-9]+$/.test(itemId)) {
+      cleanParams.set('i', itemId);
+    }
+    cleanParams.set('theme', 'dark');
+    return `https://embed.music.apple.com${parsed.pathname}?${cleanParams.toString()}`;
+  } catch {
+    return null;
+  }
+}
+
+export function isSafeAudioUrl(raw: string): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+
+  if (trimmed.startsWith('/uploads/')) {
+    const rest = trimmed.slice('/uploads/'.length).split('?')[0];
+    return /^[A-Za-z0-9._-]+$/.test(rest) && !rest.includes('..');
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeCss(css: string): string {
+  return sandboxCustomCss(css).css;
+}
+
+const ALLOWED_HTML_TAGS = [
   'div', 'span', 'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'mark', 'small', 'sub', 'sup',
   'blockquote', 'pre', 'code', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
   'a', 'img', 'figure', 'figcaption', 'details', 'summary', 'center',
   'section', 'article', 'header', 'footer', 'aside', 'main', 'nav'
-]);
+];
 
-const VOID_HTML_TAGS = new Set(['br', 'hr', 'img']);
-
-const ALLOWED_GLOBAL_ATTRS = new Set([
-  'class', 'id', 'title', 'dir', 'lang', 'aria-label', 'role',
-  'align', 'valign', 'colspan', 'rowspan', 'width', 'height', 'alt'
-]);
-
-function sanitizeInlineStyleAttr(rawStyle: string): string {
-  const decoded = decodeHtmlEntities(rawStyle);
-  const declarations = decoded.split(';');
-  const safeParts: string[] = [];
-
-  for (const decl of declarations) {
-    const colonIdx = decl.indexOf(':');
-    if (colonIdx <= 0) continue;
-    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
-    const val = decl.slice(colonIdx + 1).trim();
-
-    if (!/^[a-z-]+$/.test(prop)) continue;
-    if (!val) continue;
-
-    const lowerVal = val.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
-    if (
-      lowerVal.includes('expression(') ||
-      lowerVal.includes('javascript:') ||
-      lowerVal.includes('vbscript:') ||
-      lowerVal.includes('behavior:') ||
-      lowerVal.includes('-moz-binding') ||
-      lowerVal.includes('@import') ||
-      lowerVal.includes('data:text/html')
-    ) {
-      continue;
-    }
-
-    if (prop === 'position' && lowerVal === 'fixed') {
-      continue;
-    }
-
-    const cleanedVal = val.replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (_, q, u) => {
-      const trimmedU = String(u || '').trim();
-      return isSafeUrl(trimmedU, true, false) ? `url(${q}${trimmedU}${q})` : 'none';
-    });
-
-    safeParts.push(`${prop}: ${cleanedVal}`);
-  }
-
-  return safeParts.join('; ');
-}
+const GLOBAL_SAFE_ATTRS = [
+  'class', 'title', 'dir', 'lang', 'aria-label', 'role',
+  'align', 'valign', 'colspan', 'rowspan', 'width', 'height', 'style'
+];
 
 /**
- * Strict server-side HTML sanitizer for Custom HTML Nook cards.
- * Preserves rich layout/formatting HTML & safe inline styles while stripping scripts,
- * iframes, SVGs, forms, event handlers, and unsafe URLs.
+ * Strict parser-backed HTML sanitizer for Custom HTML Nook cards using sanitize-html + css-tree.
+ * Prevents tag/attribute parser differentials, DOM clobbering (`id`/`name` stripped),
+ * scripts, iframes, SVGs, forms, event handlers, and unsafe URLs.
  */
 export function sanitizeHtml(html: string): string {
-  if (!html) return '';
-  let input = String(html);
+  if (!html || typeof html !== 'string') return '';
 
-  // Strip HTML comments
-  input = input.replace(/<!--[\s\S]*?-->/g, '');
-
-  // Strip dangerous block tags along with their inner content
-  const dangerousBlockTags = ['script', 'style', 'iframe', 'object', 'embed', 'applet', 'svg', 'math', 'template', 'noscript'];
-  for (const tag of dangerousBlockTags) {
-    const blockRegex = new RegExp(`<\\s*${tag}\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>`, 'gi');
-    const unclosedRegex = new RegExp(`<\\s*${tag}\\b[\\s\\S]*$`, 'gi');
-    input = input.replace(blockRegex, '').replace(unclosedRegex, '');
-  }
-
-  // Strip remaining tags not in the allowlist and sanitize attributes on allowed tags
-  return input.replace(/<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g, (full, slash, rawTagName, rawAttrs) => {
-    const tag = rawTagName.toLowerCase();
-    if (!ALLOWED_HTML_TAGS.has(tag)) {
-      return '';
-    }
-
-    if (slash) {
-      return VOID_HTML_TAGS.has(tag) ? '' : `</${tag}>`;
-    }
-
-    const attrParts: string[] = [];
-    let hasBlankTarget = false;
-    const attrRegex = /([a-zA-Z0-9:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-    let match: RegExpExecArray | null;
-
-    while ((match = attrRegex.exec(rawAttrs)) !== null) {
-      const attrName = match[1].toLowerCase();
-      const rawVal = match[2] ?? match[3] ?? match[4] ?? '';
-
-      if (attrName.startsWith('on') || attrName === 'srcdoc' || attrName === 'formaction' || attrName === 'xlink:href') {
-        continue;
-      }
-
-      if (attrName === 'href' && tag === 'a') {
-        if (isSafeUrl(rawVal, true, true)) {
-          attrParts.push(`href="${escapeHtml(decodeHtmlEntities(rawVal).trim())}"`);
+  return sanitizeHtmlLib(html, {
+    allowedTags: ALLOWED_HTML_TAGS,
+    allowedAttributes: {
+      '*': GLOBAL_SAFE_ATTRS,
+      a: ['href', 'target', 'rel'],
+      img: ['src', 'alt', 'width', 'height']
+    },
+    allowedSchemes: ['http', 'https', 'mailto'],
+    allowedSchemesByTag: {
+      img: ['http', 'https']
+    },
+    allowProtocolRelative: false,
+    disallowedTagsMode: 'discard',
+    parseStyleAttributes: false,
+    transformTags: {
+      '*': (tagName, attribs) => {
+        const nextAttribs = { ...attribs };
+        if (typeof nextAttribs.style === 'string') {
+          const safeStyle = sanitizeInlineStyleDeclarations(nextAttribs.style);
+          if (safeStyle) {
+            nextAttribs.style = safeStyle;
+          } else {
+            delete nextAttribs.style;
+          }
         }
-        continue;
-      }
-
-      if (attrName === 'target' && tag === 'a') {
-        if (rawVal.toLowerCase() === '_blank') {
-          hasBlankTarget = true;
-          attrParts.push('target="_blank"');
+        return { tagName, attribs: nextAttribs };
+      },
+      a: (tagName, attribs) => {
+        const nextAttribs = { ...attribs };
+        if (nextAttribs.href && !isSafeUrl(nextAttribs.href, true, true)) {
+          delete nextAttribs.href;
         }
-        continue;
-      }
-
-      if (attrName === 'src' && tag === 'img') {
-        if (isSafeUrl(rawVal, true, false)) {
-          attrParts.push(`src="${escapeHtml(decodeHtmlEntities(rawVal).trim())}"`);
+        if (nextAttribs.target && nextAttribs.target.toLowerCase() === '_blank') {
+          nextAttribs.target = '_blank';
+          nextAttribs.rel = 'noopener noreferrer';
+        } else {
+          delete nextAttribs.target;
+          nextAttribs.rel = 'noopener noreferrer';
         }
-        continue;
-      }
-
-      if (attrName === 'style') {
-        const cleanStyle = sanitizeInlineStyleAttr(rawVal);
-        if (cleanStyle) {
-          attrParts.push(`style="${escapeHtml(cleanStyle)}"`);
+        return { tagName, attribs: nextAttribs };
+      },
+      img: (tagName, attribs) => {
+        const nextAttribs = { ...attribs };
+        if (nextAttribs.src && !isSafeUrl(nextAttribs.src, true, false)) {
+          delete nextAttribs.src;
         }
-        continue;
-      }
-
-      if (ALLOWED_GLOBAL_ATTRS.has(attrName)) {
-        attrParts.push(rawVal === '' && match[2] === undefined && match[3] === undefined && match[4] === undefined
-          ? attrName
-          : `${attrName}="${escapeHtml(decodeHtmlEntities(rawVal))}"`);
+        return { tagName, attribs: nextAttribs };
       }
     }
-
-    if (tag === 'a' && hasBlankTarget) {
-      attrParts.push('rel="noopener noreferrer"');
-    }
-
-    const attrStr = attrParts.length > 0 ? ` ${attrParts.join(' ')}` : '';
-    return `<${tag}${attrStr}>`;
   });
 }
-

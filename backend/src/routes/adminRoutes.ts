@@ -6,8 +6,9 @@ import multer from 'multer';
 import https from 'https';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { execFile, execSync } from 'child_process';
-import { execute, query, queryOne } from '../db/connection';
+import { execFile } from 'child_process';
+import * as tar from 'tar';
+import { dataDir, execute, query, queryOne, replaceDatabaseFile, uploadsDir } from '../db/connection';
 import { authenticateToken, requireAdmin, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { runMigrations } from '../db/migrations';
 import { sendIntegrationErrorEmail, sendAccountDisabledEmail, sendPasswordResetEmail, sendStyledEmail } from '../services/emailService';
@@ -16,6 +17,11 @@ import { getEffectiveBaseUrl, safePathInside } from '../utils/security';
 import { invalidateLegalCache } from '../services/legalService';
 import { clearEnsuredUsersCache } from './messageRoutes';
 import { createNotification } from './notificationRoutes';
+import { disconnectAllClients } from '../services/realtimeService';
+import { clearLastSeenCache, clearSessionCookie, revokeAllUserSessions } from '../services/sessionService';
+import { invalidateSettingsCache, refreshSettingsCache } from '../services/settingsCache';
+import { computeReferencedFilenames, deleteUploadRecordAndFile } from '../services/uploadRegistry';
+import { isSafeUrl } from '../utils/security';
 
 const router = Router();
 router.use(authenticateToken as any, requireAdmin as any);
@@ -23,7 +29,6 @@ router.use(authenticateToken as any, requireAdmin as any);
 const REPO_OWNER = 'TylerHats';
 const REPO_NAME = 'WebNook';
 
-const dataDir = process.env.DATA_DIR || path.join(__dirname, '../../data');
 const customBrandingDir = path.join(dataDir, 'branding');
 if (!fs.existsSync(customBrandingDir)) {
   fs.mkdirSync(customBrandingDir, { recursive: true });
@@ -59,12 +64,27 @@ const upload = multer({
   }
 });
 
-function execFilePromise(file: string, args: string[], cwd?: string): Promise<{ stdout: string; stderr: string }> {
+function execFilePromise(
+  file: string,
+  args: string[],
+  cwd?: string,
+  timeoutMs = 45000,
+  env?: NodeJS.ProcessEnv
+): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) reject(error);
-      else resolve({ stdout, stderr });
-    });
+    execFile(
+      file,
+      args,
+      { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, env: env || process.env },
+      (error, stdout, stderr) => {
+        if (error) {
+          const msg = stderr?.trim() || error.message;
+          reject(new Error(msg));
+        } else {
+          resolve({ stdout, stderr });
+        }
+      }
+    );
   });
 }
 
@@ -114,11 +134,13 @@ function getDirectorySize(dirPath: string): number {
   return totalSize;
 }
 
-// 1. System Performance & Statistics
+// 1. System Performance & Statistics (excludes pre-seeded system bot accounts)
 router.get('/metrics', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userCount = await queryOne<{ count: number }>('SELECT COUNT(*) as count FROM users');
-    const nookCount = await queryOne<{ count: number }>('SELECT COUNT(*) as count FROM nooks');
+    const userCount = await queryOne<{ count: number }>("SELECT COUNT(*) as count FROM users WHERE role != 'system'");
+    const nookCount = await queryOne<{ count: number }>(
+      "SELECT COUNT(*) as count FROM nooks n JOIN users u ON u.id = n.user_id WHERE u.role != 'system'"
+    );
     const dbVersionRow = await queryOne<{ max_version: number }>('SELECT MAX(version) as max_version FROM schema_migrations');
 
     let dbSizeBytes = 0;
@@ -130,7 +152,6 @@ router.get('/metrics', async (req: AuthenticatedRequest, res: Response) => {
       }
     } catch {}
 
-    const uploadsDir = path.join(__dirname, '../../uploads');
     const uploadsSizeBytes = getDirectorySize(uploadsDir) + getDirectorySize(customBrandingDir);
 
     return res.json({
@@ -142,7 +163,7 @@ router.get('/metrics', async (req: AuthenticatedRequest, res: Response) => {
         uploadsSizeBytes
       }
     });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to fetch system metrics' });
   }
 });
@@ -152,14 +173,14 @@ if (!fs.existsSync(backupsDir)) {
   fs.mkdirSync(backupsDir, { recursive: true });
 }
 
-// 2. User Management Suite
+// 2. User Management Suite (excludes pre-seeded system bot accounts)
 router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const users = await query<any>(
-      'SELECT id, username, email, display_name, role, is_totp_enabled, is_disabled, disabled_reason, terms_accepted_version, terms_accepted_at, created_at FROM users ORDER BY id ASC'
+      "SELECT id, username, email, display_name, role, is_totp_enabled, is_disabled, disabled_reason, terms_accepted_version, terms_accepted_at, created_at FROM users WHERE role != 'system' ORDER BY id ASC"
     );
     return res.json({ users });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to list users' });
   }
 });
@@ -169,14 +190,30 @@ router.put('/users/:id/role', async (req: AuthenticatedRequest, res: Response) =
     const { role } = req.body;
     if (!['admin', 'user'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
 
+    const target = await queryOne<{ id: number; role: string }>('SELECT id, role FROM users WHERE id = ?', [req.params.id]);
+    if (!target || target.role === 'system') {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    if (target.role === 'admin' && role !== 'admin') {
+      const otherAdminCount = await queryOne<{ count: number }>(
+        "SELECT COUNT(*) as count FROM users WHERE role = 'admin' AND is_disabled = 0 AND id != ?",
+        [target.id]
+      );
+      if ((otherAdminCount?.count || 0) === 0) {
+        return res.status(400).json({ error: 'Cannot demote the sole active administrator account.' });
+      }
+    }
+
     await execute('UPDATE users SET role = ? WHERE id = ?', [role, req.params.id]);
+    await revokeAllUserSessions(Number(req.params.id));
     return res.json({ message: 'User role updated' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to update user role' });
   }
 });
 
-// Disable / Enable User Account with Reason & Email Notice
+// Disable / Enable User Account with Reason, Email Notice & Session Revocation
 router.put('/users/:id/disable', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { disabled, reason } = req.body;
@@ -186,7 +223,7 @@ router.put('/users/:id/disable', async (req: AuthenticatedRequest, res: Response
       return res.status(400).json({ error: 'You cannot disable your own admin account' });
     }
 
-    const targetUser = await queryOne<any>('SELECT id, username, email FROM users WHERE id = ?', [userId]);
+    const targetUser = await queryOne<any>("SELECT id, username, email, role FROM users WHERE id = ? AND role != 'system'", [userId]);
     if (!targetUser) return res.status(404).json({ error: 'User not found' });
 
     const isDisabledVal = disabled ? 1 : 0;
@@ -195,24 +232,40 @@ router.put('/users/:id/disable', async (req: AuthenticatedRequest, res: Response
     await execute('UPDATE users SET is_disabled = ?, disabled_reason = ? WHERE id = ?', [isDisabledVal, reasonText, userId]);
 
     if (disabled) {
+      await revokeAllUserSessions(Number(userId));
       sendAccountDisabledEmail(targetUser.email, targetUser.username, reasonText);
     }
 
     return res.json({
       message: disabled ? `User @${targetUser.username} disabled.` : `User @${targetUser.username} re-enabled.`
     });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to update user disable status' });
   }
 });
 
-// Reset User Password (Manual Password or Email Reset Link)
+// Force-revoke all sessions for a specific user
+router.post('/users/:id/revoke-sessions', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const targetId = Number(req.params.id);
+    const targetUser = await queryOne<any>("SELECT id, username FROM users WHERE id = ? AND role != 'system'", [targetId]);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    await revokeAllUserSessions(targetId);
+    return res.json({ message: `All active sessions for @${targetUser.username} have been revoked.` });
+  } catch {
+    return res.status(500).json({ error: 'Failed to revoke user sessions' });
+  }
+});
+
+// Reset User Password (Manual Password or Email Reset Link + Session Revocation)
 router.put('/users/:id/password', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { new_password, send_reset_email } = req.body;
     const userId = req.params.id;
 
-    const targetUser = await queryOne<any>('SELECT id, username, email FROM users WHERE id = ?', [userId]);
+    const targetUser = await queryOne<any>("SELECT id, username, email FROM users WHERE id = ? AND role != 'system'", [userId]);
     if (!targetUser) return res.status(404).json({ error: 'User not found' });
 
     if (send_reset_email) {
@@ -246,11 +299,12 @@ router.put('/users/:id/password', async (req: AuthenticatedRequest, res: Respons
       return res.status(400).json({ error: pwdError });
     }
 
-    const password_hash = await bcrypt.hash(new_password, 10);
+    const password_hash = await bcrypt.hash(String(new_password), 10);
     await execute('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [password_hash, userId]);
+    await revokeAllUserSessions(Number(userId));
 
     return res.json({ message: `Password for @${targetUser.username} updated successfully` });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to reset password' });
   }
 });
@@ -258,20 +312,209 @@ router.put('/users/:id/password', async (req: AuthenticatedRequest, res: Respons
 // Delete User Account & Associated Files Entirely
 router.delete('/users/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = req.params.id;
+    const userId = Number(req.params.id);
 
-    if (req.user!.id === Number(userId)) {
+    if (req.user!.id === userId) {
       return res.status(400).json({ error: 'You cannot delete your own admin account' });
     }
 
-    const targetUser = await queryOne<any>('SELECT * FROM users WHERE id = ?', [userId]);
+    const targetUser = await queryOne<any>("SELECT * FROM users WHERE id = ? AND role != 'system'", [userId]);
     if (!targetUser) return res.status(404).json({ error: 'User not found' });
 
+    const activeGroupConvs = await query<{ avatar_url: string }>(
+      "SELECT avatar_url FROM conversations WHERE type = 'group' AND avatar_url LIKE '%/uploads/%'"
+    );
+    const activeGroupFilenames = new Set<string>();
+    for (const c of activeGroupConvs) {
+      const m = String(c.avatar_url || '').match(/\/uploads\/([A-Za-z0-9._-]+)/);
+      if (m) activeGroupFilenames.add(path.basename(m[1]));
+    }
+
+    const userUploads = await query<{ id: number; filename: string; kind: string }>('SELECT id, filename, kind FROM uploads WHERE user_id = ?', [userId]);
+    for (const up of userUploads) {
+      if (up.kind === 'group_avatar' || activeGroupFilenames.has(up.filename)) {
+        continue;
+      }
+      await deleteUploadRecordAndFile(up);
+    }
+
+    await revokeAllUserSessions(userId);
+    await execute('DELETE FROM friends WHERE user_id = ? OR friend_id = ?', [userId, userId]);
+    await execute('DELETE FROM conversation_members WHERE user_id = ?', [userId]);
+    await execute('DELETE FROM notifications WHERE user_id = ? OR sender_id = ?', [userId, userId]);
     await execute('DELETE FROM users WHERE id = ?', [userId]);
 
     return res.json({ message: `User @${targetUser.username} and associated profile deleted entirely.` });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to delete user' });
+  }
+});
+
+// Invite-Only Registration Code Management
+router.get('/invites', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const invites = await query<any>(`
+      SELECT ic.*, u.username as creator_username,
+        (
+          SELECT GROUP_CONCAT(ru.username, ', ')
+          FROM invite_code_redemptions icr
+          JOIN users ru ON ru.id = icr.user_id
+          WHERE icr.invite_code_id = ic.id
+        ) as redeemed_by
+      FROM invite_codes ic
+      LEFT JOIN users u ON ic.created_by = u.id
+      ORDER BY ic.created_at DESC, ic.id DESC
+    `);
+    return res.json({ invites });
+  } catch {
+    return res.status(500).json({ error: 'Failed to list invite codes' });
+  }
+});
+
+router.post('/invites', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { code, label, max_uses, expires_in_days } = req.body || {};
+
+    let finalCode = '';
+    if (code && String(code).trim()) {
+      finalCode = String(code).trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (finalCode.length < 4 || finalCode.length > 32) {
+        return res.status(400).json({ error: 'Custom invite code must be 4-32 alphanumeric/hyphen characters' });
+      }
+    } else {
+      const a = crypto.randomBytes(2).toString('hex').toUpperCase();
+      const b = crypto.randomBytes(2).toString('hex').toUpperCase();
+      finalCode = `NOOK-${a}-${b}`;
+    }
+
+    const parsedMaxUses = max_uses !== undefined ? parseInt(String(max_uses), 10) : 1;
+    const maxUses = Number.isFinite(parsedMaxUses) && parsedMaxUses >= 0 ? parsedMaxUses : 1;
+
+    let expiresAt: string | null = null;
+    if (expires_in_days !== undefined && expires_in_days !== null && String(expires_in_days).trim() !== '') {
+      const days = parseFloat(String(expires_in_days));
+      if (Number.isFinite(days) && days > 0) {
+        expiresAt = new Date(Date.now() + days * 86400 * 1000).toISOString();
+      }
+    }
+
+    const resInsert = await execute(
+      'INSERT INTO invite_codes (code, created_by, label, max_uses, expires_at) VALUES (?, ?, ?, ?, ?)',
+      [finalCode, req.user!.id, String(label || '').trim().slice(0, 80), maxUses, expiresAt]
+    );
+
+    const invite = await queryOne<any>('SELECT * FROM invite_codes WHERE id = ?', [resInsert.lastID]);
+    return res.json({ message: `Invite code ${finalCode} created!`, invite });
+  } catch (err: any) {
+    if (err?.message?.includes('UNIQUE')) {
+      return res.status(400).json({ error: 'That invite code already exists' });
+    }
+    return res.status(500).json({ error: 'Failed to create invite code' });
+  }
+});
+
+router.delete('/invites/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const inviteId = Number(req.params.id);
+    if (req.query.hard === 'true') {
+      await execute('DELETE FROM invite_codes WHERE id = ?', [inviteId]);
+    } else {
+      await execute('UPDATE invite_codes SET is_revoked = 1 WHERE id = ?', [inviteId]);
+    }
+    return res.json({ message: 'Invite code revoked' });
+  } catch {
+    return res.status(500).json({ error: 'Failed to revoke invite code' });
+  }
+});
+
+// Admin Orphaned Media Scanning & Cleanup
+router.get('/media/orphans', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const referenced = await computeReferencedFilenames();
+    const dbUploads = await query<any>(
+      `SELECT up.*, u.username as owner_username
+       FROM uploads up
+       LEFT JOIN users u ON u.id = up.user_id
+       ORDER BY up.created_at DESC`
+    );
+
+    const indexedSet = new Set(dbUploads.map(u => u.filename));
+    const unreferencedDbUploads = dbUploads.filter(u => !referenced.has(u.filename));
+
+    const unindexedDiskFiles: { filename: string; sizeBytes: number }[] = [];
+    if (fs.existsSync(uploadsDir)) {
+      const entries = fs.readdirSync(uploadsDir, { withFileTypes: true });
+      for (const e of entries) {
+        if (!e.isFile()) continue;
+        if (!indexedSet.has(e.name) && !referenced.has(e.name)) {
+          try {
+            const st = fs.statSync(path.join(uploadsDir, e.name));
+            unindexedDiskFiles.push({ filename: e.name, sizeBytes: st.size });
+          } catch {}
+        }
+      }
+    }
+
+    const totalOrphanBytes =
+      unreferencedDbUploads.reduce((sum, u) => sum + (u.size_bytes || 0), 0) +
+      unindexedDiskFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+
+    return res.json({
+      unreferencedDbUploads,
+      unindexedDiskFiles,
+      totalOrphanBytes
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to scan orphaned media files' });
+  }
+});
+
+router.post('/media/cleanup-orphans', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const referenced = await computeReferencedFilenames();
+    const dbUploads = await query<{ id: number; filename: string; size_bytes: number }>(
+      'SELECT id, filename, size_bytes FROM uploads'
+    );
+
+    const indexedSet = new Set(dbUploads.map(u => u.filename));
+    let deletedDbCount = 0;
+    let deletedDiskCount = 0;
+    let freedBytes = 0;
+
+    for (const u of dbUploads) {
+      if (!referenced.has(u.filename)) {
+        const unlinked = await deleteUploadRecordAndFile(u);
+        deletedDbCount++;
+        if (unlinked) freedBytes += u.size_bytes || 0;
+      }
+    }
+
+    if (fs.existsSync(uploadsDir)) {
+      const entries = fs.readdirSync(uploadsDir, { withFileTypes: true });
+      for (const e of entries) {
+        if (!e.isFile()) continue;
+        if (!indexedSet.has(e.name) && !referenced.has(e.name)) {
+          const safeTarget = safePathInside(uploadsDir, e.name);
+          if (safeTarget && fs.existsSync(safeTarget)) {
+            try {
+              const sz = fs.statSync(safeTarget).size;
+              fs.unlinkSync(safeTarget);
+              deletedDiskCount++;
+              freedBytes += sz;
+            } catch {}
+          }
+        }
+      }
+    }
+
+    return res.json({
+      message: `Cleaned up ${deletedDbCount} unreferenced upload(s) and ${deletedDiskCount} stray file(s).`,
+      deletedDbCount,
+      deletedDiskCount,
+      freedBytes
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to clean up orphaned media' });
   }
 });
 
@@ -280,12 +523,12 @@ router.post('/send-notification', async (req: AuthenticatedRequest, res: Respons
   try {
     const { target_type, target_user_id, title, message, link_title, link_url } = req.body;
 
-    if (!title || !title.trim() || !message || !message.trim()) {
+    if (!title || !String(title).trim() || !message || !String(message).trim()) {
       return res.status(400).json({ error: 'Title and Message are required' });
     }
 
-    const cleanTitle = title.trim();
-    const cleanMessage = message.trim();
+    const cleanTitle = String(title).trim();
+    const cleanMessage = String(message).trim();
     const cleanLinkTitle = (link_title || '').trim();
     const cleanLinkUrl = (link_url || '').trim();
 
@@ -294,7 +537,7 @@ router.post('/send-notification', async (req: AuthenticatedRequest, res: Respons
         return res.status(400).json({ error: 'Target user ID is required for direct notifications' });
       }
 
-      const targetUser = await queryOne<any>('SELECT id, username FROM users WHERE id = ?', [target_user_id]);
+      const targetUser = await queryOne<any>("SELECT id, username FROM users WHERE id = ? AND role != 'system'", [target_user_id]);
       if (!targetUser) {
         return res.status(404).json({ error: 'Target user not found' });
       }
@@ -311,7 +554,7 @@ router.post('/send-notification', async (req: AuthenticatedRequest, res: Respons
 
       return res.json({ message: `Notification sent successfully to @${targetUser.username}!` });
     } else {
-      const users = await query<any>('SELECT id FROM users WHERE is_disabled = 0');
+      const users = await query<any>("SELECT id FROM users WHERE is_disabled = 0 AND role != 'system'");
       let count = 0;
       for (const u of users) {
         await createNotification(
@@ -328,13 +571,41 @@ router.post('/send-notification', async (req: AuthenticatedRequest, res: Respons
 
       return res.json({ message: `Global notification broadcast successfully sent to ${count} users!` });
     }
-  } catch (err: any) {
+  } catch (err) {
     console.error('Send notification error:', err);
     return res.status(500).json({ error: 'Failed to send notification' });
   }
 });
 
-// 3. Self-Updater & Release Channels
+// 3. Self-Updater & Release Channels (Non-blocking, Channel-Aware, Auto-Rollback)
+interface UpdateJobState {
+  status: 'idle' | 'running' | 'succeeded' | 'failed';
+  step: string;
+  channel: string;
+  targetVersion: string;
+  logs: string[];
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+let updateState: UpdateJobState = {
+  status: 'idle',
+  step: 'idle',
+  channel: 'stable',
+  targetVersion: '',
+  logs: []
+};
+
+function appendUpdateLog(line: string) {
+  const stamped = `[${new Date().toISOString()}] ${line}`;
+  updateState.logs = [...updateState.logs.slice(-99), stamped];
+}
+
+router.get('/update/status', (req: AuthenticatedRequest, res: Response) => {
+  return res.json(updateState);
+});
+
 router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const channelRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "update_channel"');
@@ -346,7 +617,7 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
     const installedCommitRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_commit_sha"');
     const installedCommit = installedCommitRow?.value;
 
-    let currentPkgVersion = '3.4.0';
+    let currentPkgVersion = '3.5.0';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
@@ -355,7 +626,13 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
     let localCommitHash = process.env.GIT_COMMIT_HASH || '';
     if (!localCommitHash) {
       try {
-        const gitOutput = execSync('git rev-parse --short HEAD 2>/dev/null', { cwd: path.join(__dirname, '../../..') }).toString().trim();
+        const { stdout } = await execFilePromise(
+          'git',
+          ['rev-parse', '--short', 'HEAD'],
+          path.join(__dirname, '../../..'),
+          5000
+        );
+        const gitOutput = stdout.trim();
         if (gitOutput && gitOutput !== 'HEAD') localCommitHash = gitOutput;
       } catch {}
     }
@@ -430,7 +707,7 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
       }
     }
 
-    const normalize = (v: string) => v ? v.replace(/^v/i, '').trim().toLowerCase() : '';
+    const normalize = (v: string) => (v ? v.replace(/^v/i, '').trim().toLowerCase() : '');
     const updateAvailable = normalize(targetVersion) !== '' && normalize(currentVersion) !== normalize(targetVersion);
 
     return res.json({
@@ -440,7 +717,7 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
       updateAvailable,
       latestRelease: latestReleaseInfo || { tag: targetVersion, name: `WebNook ${targetVersion}`, notes: 'You are running the latest version.' }
     });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to check for updates' });
   }
 });
@@ -454,50 +731,189 @@ router.post('/update/channel', async (req: AuthenticatedRequest, res: Response) 
 
     await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['update_channel', channel]);
     return res.json({ message: `Update channel updated to ${channel}` });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to update channel' });
   }
 });
 
-router.post('/update/apply', async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const repoPath = path.join(__dirname, '../../..');
-    const { targetVersion } = req.body;
+router.post('/update/apply', (req: AuthenticatedRequest, res: Response) => {
+  if (updateState.status === 'running') {
+    return res.status(409).json({ error: 'An update is already in progress.', status: updateState });
+  }
+
+  const repoPath = path.join(__dirname, '../../..');
+  const requestedTarget = req.body?.targetVersion ? String(req.body.targetVersion).trim() : '';
+  if (requestedTarget && !/^[a-zA-Z0-9._-]{1,64}$/.test(requestedTarget)) {
+    return res.status(400).json({ error: 'Invalid targetVersion format' });
+  }
+
+  updateState = {
+    status: 'running',
+    step: 'precheck',
+    channel: 'stable',
+    targetVersion: requestedTarget,
+    logs: [],
+    startedAt: new Date().toISOString()
+  };
+  appendUpdateLog(`Update initiated${requestedTarget ? ` for target "${requestedTarget}"` : ''}.`);
+
+  void (async () => {
+    let previousSha = '';
+    let resetPerformed = false;
+    let channel = 'stable';
 
     try {
-      execSync('git fetch --all && git reset --hard origin/main && git clean -fd', { cwd: repoPath, timeout: 45000 });
-      try {
-        const buildEnv = { ...process.env, NODE_ENV: 'development' };
-        execSync('npm run setup', { cwd: repoPath, timeout: 180000, env: buildEnv });
-        execSync('npm run build', { cwd: repoPath, timeout: 180000, env: buildEnv });
-      } catch (buildErr: any) {
-        console.warn('[Self-Updater Warning] In-container build failed:', buildErr.message);
+      const channelRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "update_channel"');
+      channel = ['stable', 'beta', 'alpha'].includes(channelRow?.value) ? channelRow!.value : 'stable';
+      updateState.channel = channel;
+      appendUpdateLog(`Configured release channel: ${channel}`);
+
+      if (!fs.existsSync(path.join(repoPath, '.git'))) {
+        throw new Error('Git repository metadata (.git) not found in runtime directory.');
       }
-    } catch (gitErr: any) {
-      console.warn('[Self-Updater Warning] Git fetch/reset failed:', gitErr.message);
+
+      const revRes = await execFilePromise('git', ['rev-parse', 'HEAD'], repoPath, 10000);
+      previousSha = revRes.stdout.trim();
+      appendUpdateLog(`Current commit SHA: ${previousSha.slice(0, 7)}`);
+
+      updateState.step = 'git_fetch';
+      appendUpdateLog('Fetching tags and remote references...');
+      await execFilePromise('git', ['fetch', '--all', '--tags', '--prune'], repoPath, 45000);
+
+      updateState.step = 'resolve_target';
+      let targetRef = '';
+      let resolvedLabel = requestedTarget;
+
+      if (channel === 'alpha') {
+        if (requestedTarget) {
+          if (!/^[0-9a-f]{7,40}$/i.test(requestedTarget)) {
+            throw new Error('Alpha channel targets must be a valid commit SHA (7-40 hex chars).');
+          }
+          await execFilePromise('git', ['merge-base', '--is-ancestor', requestedTarget, 'origin/main'], repoPath, 10000);
+          targetRef = requestedTarget;
+        } else {
+          targetRef = 'origin/main';
+        }
+      } else if (channel === 'beta') {
+        let tagName = requestedTarget;
+        if (!tagName) {
+          const tagsApi = await getGitHubApi(`/repos/${REPO_OWNER}/${REPO_NAME}/tags`);
+          if (Array.isArray(tagsApi) && tagsApi[0]?.name) {
+            tagName = String(tagsApi[0].name).trim();
+          } else {
+            const localTagRes = await execFilePromise('git', ['tag', '--sort=-creatordate'], repoPath, 10000);
+            tagName = localTagRes.stdout.split('\n').map(s => s.trim()).filter(Boolean)[0] || '';
+          }
+        }
+        if (!tagName || !/^[a-zA-Z0-9._-]{1,64}$/.test(tagName)) {
+          throw new Error('Could not resolve a valid beta release tag.');
+        }
+        const tagCheck = await execFilePromise('git', ['tag', '-l', tagName], repoPath, 10000);
+        if (!tagCheck.stdout.trim()) {
+          throw new Error(`Tag "${tagName}" was not found for beta channel.`);
+        }
+        targetRef = `refs/tags/${tagName}^{commit}`;
+        resolvedLabel = tagName;
+      } else {
+        let tagName = requestedTarget;
+        if (!tagName) {
+          const rel = await getGitHubApi(`/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`);
+          if (rel?.tag_name) {
+            tagName = String(rel.tag_name).trim();
+          }
+        }
+        if (!tagName || !/^[a-zA-Z0-9._-]{1,64}$/.test(tagName)) {
+          throw new Error('Could not resolve a valid stable release tag.');
+        }
+        const tagCheck = await execFilePromise('git', ['tag', '-l', tagName], repoPath, 10000);
+        if (!tagCheck.stdout.trim()) {
+          throw new Error(`Tag "${tagName}" was not found for stable channel.`);
+        }
+        targetRef = `refs/tags/${tagName}^{commit}`;
+        resolvedLabel = tagName;
+      }
+
+      const resolvedRes = await execFilePromise('git', ['rev-parse', '--verify', targetRef], repoPath, 10000);
+      const resolvedSha = resolvedRes.stdout.trim();
+      const resolvedShortSha = resolvedSha.slice(0, 7);
+      appendUpdateLog(`Resolved target "${resolvedLabel || resolvedShortSha}" -> ${resolvedShortSha}`);
+
+      updateState.step = 'git_reset';
+      appendUpdateLog(`Checking out ${resolvedShortSha}...`);
+      await execFilePromise('git', ['reset', '--hard', resolvedSha], repoPath, 30000);
+      resetPerformed = true;
+
+      updateState.step = 'npm_setup';
+      appendUpdateLog('Installing dependencies (npm run setup)...');
+      const buildEnv = { ...process.env, NODE_ENV: 'development' };
+      await execFilePromise('npm', ['run', 'setup'], repoPath, 180000, buildEnv);
+
+      updateState.step = 'npm_build';
+      appendUpdateLog('Rebuilding frontend and backend (npm run build)...');
+      await execFilePromise('npm', ['run', 'build'], repoPath, 180000, buildEnv);
+
+      updateState.step = 'migrations';
+      appendUpdateLog('Running database migrations...');
+      await runMigrations();
+      await refreshSettingsCache();
+
+      const finalVersion = channel === 'alpha' ? resolvedShortSha : (resolvedLabel || resolvedShortSha);
+      await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['installed_version', finalVersion]);
+      await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['installed_commit_sha', resolvedShortSha]);
+
+      appendUpdateLog(`Update to ${finalVersion} completed cleanly. Restarting server...`);
+      updateState = {
+        status: 'succeeded',
+        step: 'completed',
+        channel,
+        targetVersion: finalVersion,
+        logs: updateState.logs,
+        startedAt: updateState.startedAt,
+        finishedAt: new Date().toISOString()
+      };
+
+      setTimeout(() => {
+        console.log('[Self-Updater] Restarting container process to apply update...');
+        process.exit(0);
+      }, 1200);
+    } catch (err: any) {
+      const failedStep = updateState.step;
+      appendUpdateLog(`ERROR during "${failedStep}": ${err?.message || 'Unknown failure'}`);
+      if (resetPerformed && previousSha) {
+        try {
+          appendUpdateLog(`Rolling back git checkout to ${previousSha.slice(0, 7)}...`);
+          await execFilePromise('git', ['reset', '--hard', previousSha], repoPath, 30000);
+          appendUpdateLog('Rebuilding previous commit after rollback (npm run build)...');
+          const buildEnv = { ...process.env, NODE_ENV: 'development' };
+          await execFilePromise('npm', ['run', 'build'], repoPath, 180000, buildEnv);
+          appendUpdateLog('Rollback rebuild completed.');
+        } catch (rollbackErr: any) {
+          appendUpdateLog(`CRITICAL rollback failure: ${rollbackErr?.message || rollbackErr}`);
+          console.error('[Self-Updater Rollback Failed]:', rollbackErr?.message || rollbackErr);
+        }
+      }
+
+      updateState = {
+        status: 'failed',
+        step: failedStep,
+        channel,
+        targetVersion: requestedTarget,
+        logs: updateState.logs,
+        error: err?.message || 'Unknown update failure',
+        startedAt: updateState.startedAt,
+        finishedAt: new Date().toISOString()
+      };
     }
+  })();
 
-    await runMigrations();
-
-    if (targetVersion) {
-      await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['installed_version', String(targetVersion)]);
-      await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['installed_commit_sha', String(targetVersion)]);
-    }
-
-    setTimeout(() => {
-      console.log('[Self-Updater] Restarting container process to apply update...');
-      process.exit(0);
-    }, 1200);
-
-    return res.json({
-      message: `Update applied! WebNook container is restarting now (please refresh your browser in 5 seconds).`
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: `Failed to apply update: ${err.message}` });
-  }
+  return res.status(202).json({
+    status: 'running',
+    message: 'Update job started in background. Polling status...',
+    update: updateState
+  });
 });
 
-// 4. Compressed Backup & Schema-Aware Restore Suite
+// 4. Compressed Backup & Schema-Aware Restore Suite (Node `tar` + Atomic DB Replacement)
 router.get('/backups', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const files = fs.readdirSync(backupsDir);
@@ -512,7 +928,7 @@ router.get('/backups', async (req: AuthenticatedRequest, res: Response) => {
     }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
     return res.json({ backups });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to list backups' });
   }
 });
@@ -546,17 +962,17 @@ export function purgeExcessBackups(retentionCount: number) {
   }
 }
 
+let backupInProgress = false;
+
 export async function createBackupArchiveInternal(): Promise<{ filename: string; sizeBytes: number; created_at: Date }> {
+  if (backupInProgress) {
+    throw new Error('Another backup operation is already in progress.');
+  }
+  backupInProgress = true;
   if (!fs.existsSync(backupsDir)) {
     fs.mkdirSync(backupsDir, { recursive: true });
   }
 
-  // Flush WAL journal into main SQLite file so the snapshot is consistent
-  try {
-    await execute('PRAGMA wal_checkpoint(TRUNCATE)');
-  } catch {}
-
-  const uploadsDir = path.join(__dirname, '../../uploads');
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const filename = `webnook-backup-${timestamp}.tar.gz`;
   const archivePath = path.join(backupsDir, filename);
@@ -564,30 +980,44 @@ export async function createBackupArchiveInternal(): Promise<{ filename: string;
   const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webnook-backup-stage-'));
 
   try {
-    const dbPath = path.join(dataDir, 'webnook.db');
-    if (fs.existsSync(dbPath)) {
-      fs.copyFileSync(dbPath, path.join(stageDir, 'webnook.db'));
+    const stagedDbPath = path.join(stageDir, 'webnook.db');
+    try {
+      await execute('VACUUM INTO ?', [stagedDbPath]);
+    } catch {
+      try { await execute('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
+      const dbPath = path.join(dataDir, 'webnook.db');
+      if (fs.existsSync(dbPath)) {
+        await fs.promises.copyFile(dbPath, stagedDbPath);
+      }
     }
 
-    fs.writeFileSync(path.join(stageDir, 'backup_metadata.json'), JSON.stringify({
+    await fs.promises.writeFile(path.join(stageDir, 'backup_metadata.json'), JSON.stringify({
       created_at: new Date().toISOString(),
-      version: '3.4.0',
+      version: '3.5.0',
       type: 'full_compressed'
     }, null, 2));
 
     if (fs.existsSync(customBrandingDir)) {
-      fs.cpSync(customBrandingDir, path.join(stageDir, 'branding'), { recursive: true });
+      await fs.promises.cp(customBrandingDir, path.join(stageDir, 'branding'), { recursive: true });
     } else {
-      fs.mkdirSync(path.join(stageDir, 'branding'), { recursive: true });
+      await fs.promises.mkdir(path.join(stageDir, 'branding'), { recursive: true });
     }
 
     if (fs.existsSync(uploadsDir)) {
-      fs.cpSync(uploadsDir, path.join(stageDir, 'uploads'), { recursive: true });
+      await fs.promises.cp(uploadsDir, path.join(stageDir, 'uploads'), { recursive: true });
     } else {
-      fs.mkdirSync(path.join(stageDir, 'uploads'), { recursive: true });
+      await fs.promises.mkdir(path.join(stageDir, 'uploads'), { recursive: true });
     }
 
-    await execFilePromise('tar', ['-czf', archivePath, '-C', stageDir, '.']);
+    await tar.create(
+      {
+        gzip: true,
+        file: archivePath,
+        cwd: stageDir,
+        portable: true
+      },
+      ['.']
+    );
 
     const stat = fs.statSync(archivePath);
 
@@ -601,13 +1031,17 @@ export async function createBackupArchiveInternal(): Promise<{ filename: string;
       created_at: stat.mtime
     };
   } finally {
+    backupInProgress = false;
     try {
-      fs.rmSync(stageDir, { recursive: true, force: true });
+      await fs.promises.rm(stageDir, { recursive: true, force: true });
     } catch {}
   }
 }
 
 router.post('/backups/create', async (req: AuthenticatedRequest, res: Response) => {
+  if (backupInProgress) {
+    return res.status(409).json({ error: 'Another backup archive is currently being created.' });
+  }
   try {
     const backup = await createBackupArchiveInternal();
     return res.json({
@@ -615,6 +1049,9 @@ router.post('/backups/create', async (req: AuthenticatedRequest, res: Response) 
       backup
     });
   } catch (err: any) {
+    if (String(err?.message || '').includes('in progress')) {
+      return res.status(409).json({ error: err.message });
+    }
     console.error('Backup creation error:', err);
     return res.status(500).json({ error: 'Failed to create backup archive' });
   }
@@ -623,7 +1060,8 @@ router.post('/backups/create', async (req: AuthenticatedRequest, res: Response) 
 router.get('/backups/download/:filename', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const filename = path.basename(req.params.filename);
-    if (!filename.endsWith('.tar.gz') && !filename.endsWith('.db')) {
+    const lower = filename.toLowerCase();
+    if (!lower.endsWith('.tar.gz') && !lower.endsWith('.db')) {
       return res.status(400).json({ error: 'Invalid backup file type' });
     }
     const filePath = safePathInside(backupsDir, filename);
@@ -631,10 +1069,8 @@ router.get('/backups/download/:filename', async (req: AuthenticatedRequest, res:
       return res.status(404).json({ error: 'Backup file not found' });
     }
 
-    res.setHeader('Content-Type', filename.endsWith('.tar.gz') ? 'application/gzip' : 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    fs.createReadStream(filePath).pipe(res);
-  } catch (err) {
+    return res.download(filePath, filename);
+  } catch {
     return res.status(500).json({ error: 'Failed to download backup' });
   }
 });
@@ -644,24 +1080,146 @@ const restoreUpload = multer({
   limits: { fileSize: 512 * 1024 * 1024 }
 });
 
-async function validateTarArchiveSafe(archivePath: string): Promise<void> {
-  const { stdout } = await execFilePromise('tar', ['-tvzf', archivePath]);
-  const lines = stdout.split('\n').map(l => l.trim()).filter(Boolean);
+const ALLOWED_BACKUP_ENTRY_RE = /^(webnook\.db|backup_metadata\.json|branding(\/.*)?|uploads(\/.*)?)$/;
+const MAX_TAR_ENTRIES = 50000;
+const MAX_TAR_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 
-  for (const line of lines) {
-    // Reject symlinks, hardlinks, device files, FIFOs
-    if (/^[lbcph]/i.test(line)) {
-      throw new Error('Archive contains disallowed symlink or special file entry');
+function isSafeTarEntry(entryPath: string, entryType: string): { ok: boolean; cleaned: string; reason?: string } {
+  if (entryType !== 'File' && entryType !== 'OldFile' && entryType !== 'Directory') {
+    return { ok: false, cleaned: '', reason: `Disallowed entry type '${entryType}' (${entryPath})` };
+  }
+  if (!entryPath || entryPath.includes('\0') || entryPath.startsWith('/') || entryPath.startsWith('\\') || /^[A-Za-z]:/.test(entryPath)) {
+    return { ok: false, cleaned: '', reason: `Unsafe path entry: ${entryPath}` };
+  }
+  const normalizedSlashes = entryPath.replace(/\\/g, '/');
+  const segments = normalizedSlashes.split('/');
+  if (segments.includes('..')) {
+    return { ok: false, cleaned: '', reason: `Path traversal entry rejected: ${entryPath}` };
+  }
+  const cleaned = normalizedSlashes.replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!cleaned || cleaned === '.') {
+    return { ok: true, cleaned: '' };
+  }
+  if (!ALLOWED_BACKUP_ENTRY_RE.test(cleaned)) {
+    return { ok: false, cleaned: '', reason: `Unexpected entry outside backup scope: ${entryPath}` };
+  }
+  return { ok: true, cleaned };
+}
+
+function assertNoSymlinksRecursive(dir: string, rootDir: string) {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    const lstat = fs.lstatSync(full);
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Extracted archive contained disallowed symlink: ${e.name}`);
     }
-    const parts = line.split(/\s+/);
-    const entryName = parts[parts.length - 1] || '';
-    const cleaned = entryName.replace(/^\.\//, '').replace(/\/+$/, '');
-    if (!cleaned || cleaned === '.') continue;
-    if (cleaned.startsWith('/') || cleaned.includes('..') || cleaned.includes('\0')) {
-      throw new Error(`Archive contains unsafe path entry: ${entryName}`);
+    const rel = path.relative(rootDir, full);
+    if (!safePathInside(rootDir, rel)) {
+      throw new Error(`Extracted entry escaped staging root: ${rel}`);
     }
-    if (!/^(webnook\.db|backup_metadata\.json|branding(\/.*)?|uploads(\/.*)?)$/.test(cleaned)) {
-      throw new Error(`Archive contains unexpected entry outside backup scope: ${entryName}`);
+    if (lstat.isDirectory()) {
+      assertNoSymlinksRecursive(full, rootDir);
+    }
+  }
+}
+
+async function validateAndExtractTarSafe(archivePath: string, unpackDir: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    let entryCount = 0;
+    let totalBytes = 0;
+    let settled = false;
+
+    const rs = fs.createReadStream(archivePath);
+    const parser = new tar.Parser({ strict: true });
+
+    const abortStream = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      rs.unpipe(parser);
+      if (!rs.destroyed) rs.destroy();
+      try {
+        (parser as any).abort(err);
+      } catch {}
+      reject(err);
+    };
+
+    rs.on('error', abortStream);
+    parser.on('error', abortStream);
+
+    parser.on('entry', (entry: any) => {
+      if (settled) {
+        entry.resume();
+        return;
+      }
+      entryCount++;
+      if (entryCount > MAX_TAR_ENTRIES) {
+        entry.resume();
+        abortStream(new Error('Backup archive exceeds maximum allowed file count'));
+        return;
+      }
+      totalBytes += entry.size || 0;
+      if (totalBytes > MAX_TAR_TOTAL_BYTES) {
+        entry.resume();
+        abortStream(new Error('Backup archive exceeds maximum uncompressed size limit'));
+        return;
+      }
+      const check = isSafeTarEntry(entry.path, String(entry.type || ''));
+      if (!check.ok) {
+        entry.resume();
+        abortStream(new Error(check.reason || 'Unsafe tar archive entry'));
+        return;
+      }
+      entry.resume();
+    });
+
+    parser.on('end', () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    });
+
+    rs.pipe(parser);
+  });
+
+  await tar.extract({
+    file: archivePath,
+    cwd: unpackDir,
+    preserveOwner: false,
+    preservePaths: false,
+    unlink: true,
+    strict: true,
+    filter: (entryPath, entry) => {
+      if (entry && 'type' in entry && entry.type) {
+        return isSafeTarEntry(entryPath, String(entry.type)).ok;
+      }
+      return true;
+    }
+  });
+
+  assertNoSymlinksRecursive(unpackDir, unpackDir);
+}
+
+function copySafeTree(srcDir: string, destDir: string) {
+  if (!fs.existsSync(srcDir)) return;
+  if (!fs.existsSync(destDir)) {
+    fs.mkdirSync(destDir, { recursive: true });
+  }
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  for (const e of entries) {
+    const srcPath = path.join(srcDir, e.name);
+    const rel = e.name;
+    const safeDest = safePathInside(destDir, rel);
+    if (!safeDest) continue;
+
+    const lstat = fs.lstatSync(srcPath);
+    if (lstat.isSymbolicLink()) continue;
+
+    if (lstat.isDirectory()) {
+      copySafeTree(srcPath, safeDest);
+    } else if (lstat.isFile()) {
+      fs.copyFileSync(srcPath, safeDest);
     }
   }
 }
@@ -682,40 +1240,34 @@ router.post('/backups/restore', restoreUpload.single('backup_file'), async (req:
       return res.status(400).json({ error: 'No valid backup file provided' });
     }
 
-    const uploadsDir = path.join(__dirname, '../../uploads');
-    const isTarGz = sourcePath.endsWith('.tar.gz') || Boolean(req.file && req.file.originalname.endsWith('.tar.gz'));
+    const lowerPath = sourcePath.toLowerCase();
+    const lowerOrig = (req.file?.originalname || '').toLowerCase();
+    const isTarGz = lowerPath.endsWith('.tar.gz') || lowerOrig.endsWith('.tar.gz');
+    const isDb = lowerPath.endsWith('.db') || lowerOrig.endsWith('.db');
 
     if (isTarGz) {
-      await validateTarArchiveSafe(sourcePath);
-
       const unpackDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webnook-restore-unpack-'));
       try {
-        await execFilePromise('tar', ['-xzf', sourcePath, '-C', unpackDir, '--no-same-owner']);
+        await validateAndExtractTarSafe(sourcePath, unpackDir);
 
         const restoredDbPath = path.join(unpackDir, 'webnook.db');
-        if (fs.existsSync(restoredDbPath)) {
-          try { await execute('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
-          for (const suffix of ['-wal', '-shm']) {
-            const walFile = path.join(dataDir, `webnook.db${suffix}`);
-            if (fs.existsSync(walFile)) {
-              try { fs.unlinkSync(walFile); } catch {}
-            }
-          }
-          fs.copyFileSync(restoredDbPath, path.join(dataDir, 'webnook.db'));
+        if (!fs.existsSync(restoredDbPath)) {
+          throw new Error('Invalid backup archive: missing webnook.db');
         }
+        await replaceDatabaseFile(restoredDbPath);
 
         const restoredBrandingDir = path.join(unpackDir, 'branding');
         if (fs.existsSync(restoredBrandingDir)) {
-          fs.cpSync(restoredBrandingDir, customBrandingDir, { recursive: true });
+          copySafeTree(restoredBrandingDir, customBrandingDir);
         }
 
         const restoredUploadsDir = path.join(unpackDir, 'uploads');
         if (fs.existsSync(restoredUploadsDir)) {
-          fs.cpSync(restoredUploadsDir, uploadsDir, { recursive: true });
+          copySafeTree(restoredUploadsDir, uploadsDir);
         }
 
         const restoredMetaPath = path.join(unpackDir, 'backup_metadata.json');
-        if (fs.existsSync(restoredMetaPath)) {
+        if (fs.existsSync(restoredMetaPath) && fs.lstatSync(restoredMetaPath).isFile()) {
           fs.copyFileSync(restoredMetaPath, path.join(dataDir, 'backup_metadata.json'));
         }
       } finally {
@@ -723,41 +1275,35 @@ router.post('/backups/restore', restoreUpload.single('backup_file'), async (req:
           fs.rmSync(unpackDir, { recursive: true, force: true });
         } catch {}
       }
-    } else if (sourcePath.endsWith('.db') || (req.file && req.file.originalname.endsWith('.db'))) {
-      try { await execute('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
-      for (const suffix of ['-wal', '-shm']) {
-        const walFile = path.join(dataDir, `webnook.db${suffix}`);
-        if (fs.existsSync(walFile)) {
-          try { fs.unlinkSync(walFile); } catch {}
-        }
-      }
-      fs.copyFileSync(sourcePath, path.join(dataDir, 'webnook.db'));
+    } else if (isDb) {
+      await replaceDatabaseFile(sourcePath);
     } else {
       return res.status(400).json({ error: 'Backup must be a .tar.gz archive or .db file' });
     }
 
-    if (req.file && fs.existsSync(req.file.path)) {
-      fs.unlinkSync(req.file.path);
-    }
-
     await runMigrations();
     invalidateLegalCache();
+    await refreshSettingsCache();
     clearEnsuredUsersCache();
+    disconnectAllClients();
+    clearLastSeenCache();
 
     return res.json({
       success: true,
-      message: 'System backup restored successfully! Database, custom branding, and all uploaded media files have been fully restored.'
+      message: 'System backup restored successfully! Database, custom branding, and all uploaded media files have been safely restored.'
     });
   } catch (err: any) {
+    console.error('Restore error:', err);
+    const isValidationErr = /disallowed|unsafe|traversal|outside backup scope|missing webnook\.db|sqlite|header|integrity|size|count/i.test(err?.message || '');
+    return res.status(isValidationErr ? 400 : 500).json({ error: `Restore failed: ${err.message}` });
+  } finally {
     if (req.file && fs.existsSync(req.file.path)) {
       try { fs.unlinkSync(req.file.path); } catch {}
     }
-    console.error('Restore error:', err);
-    return res.status(500).json({ error: `Restore failed: ${err.message}` });
   }
 });
 
-// 5. System Settings, SMTP Config, Legal Policy Config & Whitelabel Branding Upload
+// 5. System Settings, SMTP Config, Legal Policy Config, Feature Modules & Whitelabel Branding Upload
 router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const rows = await query<any>('SELECT key, value FROM system_settings');
@@ -783,14 +1329,26 @@ router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
       legal_jurisdiction: '',
       legal_min_age: '13',
       legal_custom_terms_addendum: '',
-      legal_custom_privacy_addendum: ''
+      legal_custom_privacy_addendum: '',
+      invite_only_registration: 'false',
+      module_bulletins_enabled: 'true',
+      module_activity_feed_enabled: 'true',
+      module_media_library_enabled: 'true',
+      media_quota_mb: '100'
     };
     rows.forEach(r => (settings[r.key] = r.value));
     return res.json({ settings });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to fetch settings' });
   }
 });
+
+const PROTECTED_SETTING_KEYS = new Set([
+  'setup_lock',
+  'setup_completed',
+  'installed_version',
+  'installed_commit_sha'
+]);
 
 router.post('/settings', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -799,14 +1357,22 @@ router.post('/settings', async (req: AuthenticatedRequest, res: Response) => {
       return res.status(400).json({ error: 'Settings object required' });
     }
 
+    if (settings.logo_url !== undefined && settings.logo_url !== null && String(settings.logo_url).trim() !== '') {
+      if (!isSafeUrl(String(settings.logo_url), true, false)) {
+        return res.status(400).json({ error: 'Invalid logo_url scheme' });
+      }
+    }
+
     for (const [key, value] of Object.entries(settings)) {
+      if (PROTECTED_SETTING_KEYS.has(key)) continue;
       await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, String(value)]);
     }
 
     invalidateLegalCache();
+    await refreshSettingsCache();
 
     return res.json({ message: 'Settings saved successfully' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to save settings' });
   }
 });
@@ -837,7 +1403,6 @@ router.post('/legal/bump-version', async (req: AuthenticatedRequest, res: Respon
     await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['legal_version', nextVersion]);
     await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['legal_effective_date', todayIso]);
 
-    // Record acceptance for the publishing admin so their active dashboard session can load users immediately
     if (req.user?.id) {
       await execute(
         'UPDATE users SET terms_accepted_version = ?, terms_accepted_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -852,12 +1417,37 @@ router.post('/legal/bump-version', async (req: AuthenticatedRequest, res: Respon
       effective_date: todayIso,
       message: `Published policy version v${nextVersion}. All users will be prompted to accept the updated Terms & Privacy Policy.`
     });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to bump legal policy version' });
   }
 });
 
 // Test Steam API Integration
+const MAX_TEST_RESPONSE_BYTES = 1024 * 1024;
+const TEST_REQUEST_TIMEOUT_MS = 10000;
+
+function httpsGetWithCap(url: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, (resp) => {
+      let body = '';
+      let bytes = 0;
+      resp.on('data', (chunk: Buffer | string) => {
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > MAX_TEST_RESPONSE_BYTES) {
+          req.destroy(new Error('Response exceeded size limit'));
+          return;
+        }
+        body += chunk;
+      });
+      resp.on('end', () => resolve(body));
+    });
+    req.setTimeout(TEST_REQUEST_TIMEOUT_MS, () => {
+      req.destroy(new Error('Request timed out'));
+    });
+    req.on('error', reject);
+  });
+}
+
 router.post('/integrations/test/steam', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const keyRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "steam_api_key"');
@@ -868,13 +1458,7 @@ router.post('/integrations/test/steam', async (req: AuthenticatedRequest, res: R
     }
 
     const testUrl = `https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${encodeURIComponent(apiKey)}&steamids=76561198000000000`;
-    const textData = await new Promise<string>((resolve, reject) => {
-      https.get(testUrl, (res) => {
-        let body = '';
-        res.on('data', chunk => (body += chunk));
-        res.on('end', () => resolve(body));
-      }).on('error', reject);
-    });
+    const textData = await httpsGetWithCap(testUrl);
 
     const parsed = JSON.parse(textData);
     if (parsed.response && parsed.response.players) {
@@ -922,10 +1506,21 @@ router.post('/integrations/test/spotify', async (req: AuthenticatedRequest, res:
           'Content-Type': 'application/x-www-form-urlencoded',
           'Content-Length': Buffer.byteLength(postData)
         }
-      }, (res) => {
+      }, (resp) => {
         let body = '';
-        res.on('data', chunk => (body += chunk));
-        res.on('end', () => resolve(body));
+        let bytes = 0;
+        resp.on('data', (chunk: Buffer | string) => {
+          bytes += Buffer.byteLength(chunk);
+          if (bytes > MAX_TEST_RESPONSE_BYTES) {
+            request.destroy(new Error('Response exceeded size limit'));
+            return;
+          }
+          body += chunk;
+        });
+        resp.on('end', () => resolve(body));
+      });
+      request.setTimeout(TEST_REQUEST_TIMEOUT_MS, () => {
+        request.destroy(new Error('Request timed out'));
       });
       request.on('error', reject);
       request.write(postData);
@@ -988,13 +1583,7 @@ router.post('/integrations/test/tmdb', async (req: AuthenticatedRequest, res: Re
     }
 
     const testUrl = `https://api.themoviedb.org/3/authentication?api_key=${encodeURIComponent(apiKey)}`;
-    const textData = await new Promise<string>((resolve, reject) => {
-      https.get(testUrl, (res) => {
-        let body = '';
-        res.on('data', (chunk: any) => (body += chunk));
-        res.on('end', () => resolve(body));
-      }).on('error', reject);
-    });
+    const textData = await httpsGetWithCap(testUrl);
 
     const parsed = JSON.parse(textData);
     if (parsed.success) {
@@ -1043,12 +1632,13 @@ router.post('/branding/logo', upload.single('logo'), async (req: AuthenticatedRe
     const logoUrl = `/branding/${req.file.filename}?v=${Date.now()}`;
     await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['logo_url', logoUrl]);
     invalidateLegalCache();
+    await refreshSettingsCache();
 
     return res.json({
       message: 'Branding logo uploaded successfully!',
       logo_url: logoUrl
     });
-  } catch (err: any) {
+  } catch (err) {
     console.error('Branding upload error:', err);
     return res.status(500).json({ error: 'Failed to upload branding logo' });
   }
@@ -1059,7 +1649,19 @@ router.post('/system/wipe', async (req: AuthenticatedRequest, res: Response) => 
   try {
     console.log('EXECUTING WEBNOOK SYSTEM FACTORY RESET...');
 
+    const existingUsers = await query<{ id: number }>('SELECT id FROM users');
+    for (const u of existingUsers) {
+      await revokeAllUserSessions(u.id).catch(() => {});
+    }
+
     const tablesToClear = [
+      'bulletin_replies',
+      'bulletins',
+      'activity_events',
+      'uploads',
+      'invite_code_redemptions',
+      'invite_codes',
+      'user_sessions',
       'message_reactions',
       'messages',
       'conversation_members',
@@ -1083,7 +1685,6 @@ router.post('/system/wipe', async (req: AuthenticatedRequest, res: Response) => 
       try { await execute(`DELETE FROM ${table}`); } catch {}
     }
 
-    const uploadsDir = path.join(__dirname, '../../uploads');
     if (fs.existsSync(uploadsDir)) {
       try {
         const files = fs.readdirSync(uploadsDir);
@@ -1102,9 +1703,30 @@ router.post('/system/wipe', async (req: AuthenticatedRequest, res: Response) => 
       } catch {}
     }
 
+    const metaPath = path.join(dataDir, 'backup_metadata.json');
+    if (fs.existsSync(metaPath)) {
+      try { fs.unlinkSync(metaPath); } catch {}
+    }
+
     await runMigrations();
+
+    try {
+      const rootPkgPath = path.join(__dirname, '../../package.json');
+      if (fs.existsSync(rootPkgPath)) {
+        const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+        if (rootPkg && rootPkg.version) {
+          await execute('INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)', ['installed_version', `v${rootPkg.version}`]);
+        }
+      }
+    } catch {}
+
     invalidateLegalCache();
+    invalidateSettingsCache();
+    await refreshSettingsCache();
     clearEnsuredUsersCache();
+    disconnectAllClients();
+    clearLastSeenCache();
+    clearSessionCookie(req, res);
 
     return res.json({
       success: true,

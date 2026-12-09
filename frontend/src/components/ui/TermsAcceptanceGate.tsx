@@ -6,7 +6,7 @@ import { useToast } from '../../context/ToastContext';
 import { LegalDocumentsPayload, LegalDocumentsView } from './LegalDocumentsView';
 
 export const TermsAcceptanceGate: React.FC = () => {
-  const { user, token, refreshUser, logout } = useAuth();
+  const { user, refreshUser, logout } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -38,14 +38,14 @@ export const TermsAcceptanceGate: React.FC = () => {
   const appName = legalData?.instance?.appName || 'this WebNook instance';
 
   const handleAccept = async () => {
-    if (!token || !hasAgreed || isSubmitting) return;
+    if (!user || !hasAgreed || isSubmitting) return;
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/auth/accept-terms', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({ accepted: true, version: targetVersion })
       });
@@ -64,8 +64,8 @@ export const TermsAcceptanceGate: React.FC = () => {
     }
   };
 
-  const handleDecline = () => {
-    logout();
+  const handleDecline = async () => {
+    await logout();
     navigate('/', { replace: true });
     showToast('You declined the policies and were logged out to guest view.', 'info');
   };

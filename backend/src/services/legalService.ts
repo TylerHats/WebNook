@@ -258,7 +258,7 @@ export async function getLegalDocuments(req?: Request): Promise<LegalDocumentsRe
         `${appName} uses strictly functional storage — no advertising or analytics cookies are used.`
       ],
       bullets: [
-        'Authentication Token (localStorage "webnook_token" & functional "token" cookie): Keeps you signed in and authorizes access to private Nook media and group avatars.',
+        'Authentication Session Cookie (HttpOnly, SameSite=Lax "token" cookie): Keeps you signed in securely across page reloads while protecting your session against client-side script access.',
         'PWA Prompt State (localStorage): Remembers whether you dismissed the app installation banner.'
       ]
     },

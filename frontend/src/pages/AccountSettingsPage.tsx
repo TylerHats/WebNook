@@ -1,20 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { usePWA } from '../context/PWAContext';
+import { useBranding } from '../context/BrandingContext';
+import { formatSmartNotificationTime } from '../utils/dateUtils';
+import { copyToClipboard } from '../utils/clipboard';
 import { startRegistration } from '@simplewebauthn/browser';
-import { ShieldCheck, KeyRound, QrCode, User, Save, Trash2, CheckCircle2, Mail, Smile, Upload, Smartphone, Download, AlertTriangle, X, Crop, Info, ExternalLink, GitBranch, Github, Sparkles, Globe, Lock } from 'lucide-react';
+import { ShieldCheck, KeyRound, QrCode, User, Save, Trash2, CheckCircle2, Mail, Smile, Upload, Smartphone, Download, AlertTriangle, X, Crop, Info, ExternalLink, GitBranch, Github, Sparkles, Globe, Lock, Monitor, LogOut, HardDrive, Copy } from 'lucide-react';
 import { ImageCropModal } from '../components/ui/ImageCropModal';
 
 export const AccountSettingsPage: React.FC = () => {
-  const { user, token, refreshUser, logout } = useAuth();
+  const { user, refreshUser, logout } = useAuth();
   const { showToast } = useToast();
-  const { isInstallable, isStandalone, promptInstall, resetDismissedBanner, isBannerDismissed } = usePWA();
+  const { isInstallable, isStandalone, promptInstall } = usePWA();
+  const { appName: brandAppName, logoUrl: brandLogoUrl } = useBranding();
   const navigate = useNavigate();
 
   const [deleteModalStep, setDeleteModalStep] = useState<0 | 1 | 2>(0);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteTotpCode, setDeleteTotpCode] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
 
   const [displayName, setDisplayName] = useState(user?.display_name || '');
@@ -27,12 +33,13 @@ export const AccountSettingsPage: React.FC = () => {
   const [statusEmoji, setStatusEmoji] = useState(user?.status_emoji || '');
 
   // Nook Privacy State
-  const [nookVisibility, setNookVisibility] = useState<'public' | 'private'>('private');
+  const [nookVisibility, setNookVisibility] = useState<'public' | 'private' | 'friends'>('private');
 
   const fetchNookPrivacy = () => {
-    if (!token) return;
+    if (!user) return;
     fetch('/api/nook/settings/mine', {
-      headers: { Authorization: `Bearer ${token}` }
+      credentials: 'same-origin',
+      cache: 'no-store'
     })
       .then(res => res.json())
       .then(data => {
@@ -44,14 +51,14 @@ export const AccountSettingsPage: React.FC = () => {
   };
 
   const handleUpdateNookPrivacy = async (newVal: 'public' | 'private') => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch('/api/nook/customization', {
         method: 'PUT',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
+        credentials: 'same-origin',
         body: JSON.stringify({ visibility_nook: newVal })
       });
       if (res.ok) {
@@ -67,6 +74,7 @@ export const AccountSettingsPage: React.FC = () => {
 
   // Message reaction preferences
   const [reactionEmojis, setReactionEmojis] = useState<string[]>(['👍', '❤️', '😂', '🔥', '😮', '🎉']);
+  const [reactionEmojisText, setReactionEmojisText] = useState<string>('👍, ❤️, 😂, 🔥, 😮, 🎉');
   const [defaultReaction, setDefaultReaction] = useState<string>('❤️');
 
   // Crop Modal state
@@ -96,16 +104,26 @@ export const AccountSettingsPage: React.FC = () => {
   const [totpQr, setTotpQr] = useState<string | null>(null);
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [totpCodeInput, setTotpCodeInput] = useState('');
+  const [totpSetupPassword, setTotpSetupPassword] = useState('');
+  const [totpSetupCode, setTotpSetupCode] = useState('');
+  const [showRotateTotp, setShowRotateTotp] = useState(false);
+  const [isSettingUpTotp, setIsSettingUpTotp] = useState(false);
   const [isDisableTotpModalOpen, setIsDisableTotpModalOpen] = useState(false);
   const [disableTotpPassword, setDisableTotpPassword] = useState('');
   const [disableTotpCode, setDisableTotpCode] = useState('');
   const [isDisablingTotp, setIsDisablingTotp] = useState(false);
 
-  const [brandAppName, setBrandAppName] = useState('WebNook');
-  const [brandLogoUrl, setBrandLogoUrl] = useState('/branding/logo.png');
+  // Active sessions state
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [isLoadingSessions, setIsLoadingSessions] = useState(false);
 
-  // Passkeys list
+  // Passkeys list & re-auth state
   const [passkeys, setPasskeys] = useState<any[]>([]);
+  const [passkeyPassword, setPasskeyPassword] = useState('');
+  const [passkeyTotpCode, setPasskeyTotpCode] = useState('');
+  const [pendingDeletePasskeyId, setPendingDeletePasskeyId] = useState<string | null>(null);
+  const [deletePasskeyPassword, setDeletePasskeyPassword] = useState('');
+  const [deletePasskeyTotpCode, setDeletePasskeyTotpCode] = useState('');
 
   // About WebNook Modal State
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
@@ -127,45 +145,113 @@ export const AccountSettingsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetch('/api/branding/public')
-      .then(res => res.json())
-      .then(data => {
-        if (data.app_name) setBrandAppName(data.app_name);
-        if (data.logo_url) setBrandLogoUrl(data.logo_url);
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (token) {
+    if (user) {
       fetchPasskeys();
       fetchNookPrivacy();
+      fetchSessions();
     }
     if ((user as any)?.reaction_picker_json) {
       try {
         const parsed = typeof (user as any).reaction_picker_json === 'string'
           ? JSON.parse((user as any).reaction_picker_json)
           : (user as any).reaction_picker_json;
-        if (Array.isArray(parsed) && parsed.length > 0) setReactionEmojis(parsed);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setReactionEmojis(parsed);
+          setReactionEmojisText(parsed.join(', '));
+        }
       } catch (e) {}
     }
     if ((user as any)?.default_reaction) {
       setDefaultReaction((user as any).default_reaction);
     }
-  }, [user, token]);
+  }, [user?.id]);
+
+  const fetchSessions = async () => {
+    if (!user) return;
+    setIsLoadingSessions(true);
+    try {
+      const res = await fetch('/api/auth/sessions', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+      }
+    } catch (err) {
+      console.error('Failed to fetch sessions:', err);
+    } finally {
+      setIsLoadingSessions(false);
+    }
+  };
+
+  const handleRevokeSession = async (jti: string, isCurrent?: boolean) => {
+    try {
+      const res = await fetch(`/api/auth/sessions/${encodeURIComponent(jti)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (data.revoked_current || isCurrent) {
+          showToast('Current session signed out.', 'info');
+          await logout();
+          navigate('/login');
+          return;
+        }
+        showToast(data.message || 'Session revoked.', 'success');
+        fetchSessions();
+      } else {
+        showToast(data.error || 'Failed to revoke session', 'error');
+      }
+    } catch {
+      showToast('Error revoking session', 'error');
+    }
+  };
+
+  const handleRevokeAllSessions = async (includeCurrent: boolean) => {
+    try {
+      const res = await fetch('/api/auth/sessions/revoke-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ include_current: includeCurrent })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (data.signed_out_current || includeCurrent) {
+          showToast('All sessions signed out.', 'info');
+          await logout();
+          navigate('/login');
+          return;
+        }
+        showToast(data.message || 'Other sessions signed out.', 'success');
+        fetchSessions();
+      } else {
+        showToast(data.error || 'Failed to revoke sessions', 'error');
+      }
+    } catch {
+      showToast('Error revoking sessions', 'error');
+    }
+  };
 
   const handleSaveReactionPreferences = async () => {
-    if (!token) return;
+    if (!user) return;
+    const parsedFromText = reactionEmojisText.split(',').map(s => s.trim()).filter(Boolean);
+    const finalEmojis = parsedFromText.length > 0 ? parsedFromText : reactionEmojis;
     try {
       const res = await fetch('/api/messages/reaction-settings', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
-          reaction_picker_json: reactionEmojis,
+          reaction_picker_json: finalEmojis,
           default_reaction: defaultReaction
         })
       });
       if (res.ok) {
+        setReactionEmojis(finalEmojis);
+        setReactionEmojisText(finalEmojis.join(', '));
         showToast('Reaction preferences saved!', 'success');
         refreshUser();
       } else {
@@ -177,11 +263,12 @@ export const AccountSettingsPage: React.FC = () => {
   };
 
   const handleSaveNotificationPreferences = async () => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch('/api/nook/profile', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           notify_email_guestbook: notifyEmailGuestbook,
           notify_email_friends: notifyEmailFriends,
@@ -202,7 +289,8 @@ export const AccountSettingsPage: React.FC = () => {
 
   const fetchPasskeys = () => {
     fetch('/api/mfa/passkeys', {
-      headers: { Authorization: `Bearer ${token}` }
+      credentials: 'same-origin',
+      cache: 'no-store'
     })
       .then(res => res.json())
       .then(data => {
@@ -213,7 +301,7 @@ export const AccountSettingsPage: React.FC = () => {
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
+    if (!user) return;
 
     // Preserve existing uploaded avatar/banner if inputs are left blank
     const finalAvatar = avatarUrl.trim() !== '' ? avatarUrl.trim() : (user?.avatar_url || '');
@@ -223,9 +311,9 @@ export const AccountSettingsPage: React.FC = () => {
       const res = await fetch('/api/nook/profile', {
         method: 'PUT',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
+        credentials: 'same-origin',
         body: JSON.stringify({
           display_name: displayName,
           bio,
@@ -248,40 +336,65 @@ export const AccountSettingsPage: React.FC = () => {
   };
 
   // Setup TOTP
-  const handleSetupTotp = async () => {
-    if (!token) return;
+  const handleSetupTotp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!user) return;
+    if (!totpSetupPassword) {
+      showToast('Enter your current account password to set up TOTP 2FA.', 'error');
+      return;
+    }
+    if (user?.is_totp_enabled && !totpSetupCode.trim()) {
+      showToast('Enter your current 6-digit authenticator code to rotate your TOTP secret.', 'error');
+      return;
+    }
+    setIsSettingUpTotp(true);
     try {
       const res = await fetch('/api/mfa/totp/setup', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          password: totpSetupPassword,
+          totp_code: totpSetupCode.trim() || undefined
+        })
       });
       const data = await res.json();
       if (res.ok) {
         setTotpQr(data.qrDataUrl);
         setTotpSecret(data.secret);
+        setTotpSetupPassword('');
+        setTotpSetupCode('');
+      } else {
+        showToast(data.error || 'Failed to initialize TOTP', 'error');
       }
     } catch (e) {
       showToast('Failed to initialize TOTP', 'error');
+    } finally {
+      setIsSettingUpTotp(false);
     }
   };
 
   const handleVerifyTotp = async () => {
-    if (!token || !totpCodeInput) return;
+    if (!user || !totpCodeInput) return;
     try {
       const res = await fetch('/api/mfa/totp/verify', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
+        credentials: 'same-origin',
         body: JSON.stringify({ token: totpCodeInput })
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         showToast('TOTP 2FA enabled!', 'success');
         setTotpQr(null);
+        setTotpSecret(null);
+        setTotpCodeInput('');
+        setShowRotateTotp(false);
         refreshUser();
       } else {
-        showToast('Invalid TOTP token', 'error');
+        showToast(data.error || 'Invalid TOTP token', 'error');
       }
     } catch (e) {
       showToast('Error verifying TOTP token', 'error');
@@ -290,19 +403,20 @@ export const AccountSettingsPage: React.FC = () => {
 
   const handleDisableTotp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
-    if (!disableTotpPassword && !disableTotpCode) {
-      showToast('Enter your password or current 6-digit TOTP code to disable 2FA.', 'error');
+    if (!user) return;
+    if (!disableTotpPassword || !disableTotpCode.trim()) {
+      showToast('Enter BOTH your password and your current 6-digit authenticator code to disable 2FA.', 'error');
       return;
     }
     setIsDisablingTotp(true);
     try {
       const res = await fetch('/api/mfa/totp/disable', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
-          password: disableTotpPassword || undefined,
-          totp_code: disableTotpCode || undefined
+          password: disableTotpPassword,
+          totp_code: disableTotpCode.trim()
         })
       });
       const data = await res.json();
@@ -323,29 +437,49 @@ export const AccountSettingsPage: React.FC = () => {
   };
 
   // Register Passkey WebAuthn
-  const handleRegisterPasskey = async () => {
-    if (!token) return;
+  const handleRegisterPasskey = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!user) return;
+    if (!passkeyPassword) {
+      showToast('Enter your current password to register a passkey.', 'error');
+      return;
+    }
+    if (user.is_totp_enabled && !passkeyTotpCode.trim()) {
+      showToast('Enter your current 6-digit authenticator code.', 'error');
+      return;
+    }
     try {
       const optRes = await fetch('/api/mfa/passkey/register-options', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          password: passkeyPassword,
+          totp_code: passkeyTotpCode.trim() || undefined
+        })
       });
-      const options = await optRes.json();
+      const options = await optRes.json().catch(() => ({}));
+      if (!optRes.ok) {
+        showToast(options.error || 'Passkey verification failed', 'error');
+        return;
+      }
 
       const attResp = await startRegistration(options);
 
       const verifyRes = await fetch('/api/mfa/passkey/register-verify', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
+        credentials: 'same-origin',
         body: JSON.stringify(attResp)
       });
 
       const verifyData = await verifyRes.json();
       if (verifyRes.ok && verifyData.verified) {
         showToast('Passkey registered successfully!', 'success');
+        setPasskeyPassword('');
+        setPasskeyTotpCode('');
         fetchPasskeys();
       } else {
         showToast(verifyData.error || 'Passkey registration failed', 'error');
@@ -355,16 +489,36 @@ export const AccountSettingsPage: React.FC = () => {
     }
   };
 
-  const handleDeletePasskey = async (id: string) => {
-    if (!token) return;
+  const handleDeletePasskey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !pendingDeletePasskeyId) return;
+    if (!deletePasskeyPassword) {
+      showToast('Enter your current password to remove this passkey.', 'error');
+      return;
+    }
+    if (user.is_totp_enabled && !deletePasskeyTotpCode.trim()) {
+      showToast('Enter your current 6-digit authenticator code.', 'error');
+      return;
+    }
     try {
-      const res = await fetch(`/api/mfa/passkeys/${encodeURIComponent(id)}`, {
+      const res = await fetch(`/api/mfa/passkeys/${encodeURIComponent(pendingDeletePasskeyId)}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          password: deletePasskeyPassword,
+          totp_code: deletePasskeyTotpCode.trim() || undefined
+        })
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         showToast('Passkey removed', 'info');
+        setPendingDeletePasskeyId(null);
+        setDeletePasskeyPassword('');
+        setDeletePasskeyTotpCode('');
         fetchPasskeys();
+      } else {
+        showToast(data.error || 'Failed to remove passkey', 'error');
       }
     } catch (e) {
       showToast('Failed to remove passkey', 'error');
@@ -375,7 +529,7 @@ export const AccountSettingsPage: React.FC = () => {
   const [rawBannerFile, setRawBannerFile] = useState<File | null>(null);
 
   const handleAvatarFileUpload = async (croppedFile: File | null, originalFile: File | null = null, isRecrop = false) => {
-    if (!croppedFile || !token) return;
+    if (!croppedFile || !user) return;
     const formData = new FormData();
     formData.append('avatar', croppedFile);
     if (originalFile) {
@@ -384,7 +538,7 @@ export const AccountSettingsPage: React.FC = () => {
     try {
       const res = await fetch(`/api/nook/upload/avatar?is_recrop=${isRecrop}`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -401,7 +555,7 @@ export const AccountSettingsPage: React.FC = () => {
   };
 
   const handleBannerFileUpload = async (croppedFile: File | null, originalFile: File | null = null, isRecrop = false) => {
-    if (!croppedFile || !token) return;
+    if (!croppedFile || !user) return;
     const formData = new FormData();
     formData.append('banner', croppedFile);
     if (originalFile) {
@@ -410,7 +564,7 @@ export const AccountSettingsPage: React.FC = () => {
     try {
       const res = await fetch(`/api/nook/upload/banner?is_recrop=${isRecrop}`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -427,26 +581,41 @@ export const AccountSettingsPage: React.FC = () => {
   };
 
   const handleDeleteAccount = async () => {
-    if (!token) return;
+    if (!user) return;
+    if (!deletePassword) {
+      showToast('Enter your current account password to confirm deletion.', 'error');
+      return;
+    }
+    if (user.is_totp_enabled && !deleteTotpCode.trim()) {
+      showToast('Enter your current 6-digit authenticator code to confirm deletion.', 'error');
+      return;
+    }
     setIsDeleting(true);
     try {
       const res = await fetch('/api/nook/account', {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          password: deletePassword,
+          totp_code: deleteTotpCode.trim() || undefined
+        })
       });
       if (res.ok) {
         showToast('Account permanently deleted', 'info');
-        logout();
+        setDeleteModalStep(0);
+        setDeletePassword('');
+        setDeleteTotpCode('');
+        await logout();
         navigate('/login');
       } else {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         showToast(data.error || 'Failed to delete account', 'error');
       }
     } catch (e) {
       showToast('Error deleting account', 'error');
     } finally {
       setIsDeleting(false);
-      setDeleteModalStep(0);
     }
   };
 
@@ -518,6 +687,7 @@ export const AccountSettingsPage: React.FC = () => {
                           setAvatarFileName(f.name);
                           setCropModal({ isOpen: true, file: f, title: 'Crop Profile Avatar Image', aspectRatio: 1, target: 'avatar', isRecrop: false });
                         }
+                        e.target.value = '';
                       }}
                       style={{ display: 'none' }}
                     />
@@ -558,6 +728,7 @@ export const AccountSettingsPage: React.FC = () => {
                           setBannerFileName(f.name);
                           setCropModal({ isOpen: true, file: f, title: 'Crop Header Banner Image', aspectRatio: 3, target: 'banner', isRecrop: false });
                         }
+                        e.target.value = '';
                       }}
                       style={{ display: 'none' }}
                     />
@@ -637,8 +808,8 @@ export const AccountSettingsPage: React.FC = () => {
             <div
               onClick={() => handleUpdateNookPrivacy('private')}
               style={{
-                background: nookVisibility === 'private' ? 'rgba(99, 102, 241, 0.18)' : 'rgba(0,0,0,0.2)',
-                border: nookVisibility === 'private' ? '2px solid var(--accent-color)' : '1px solid var(--border-color)',
+                background: (nookVisibility === 'private' || nookVisibility === 'friends') ? 'rgba(99, 102, 241, 0.18)' : 'rgba(0,0,0,0.2)',
+                border: (nookVisibility === 'private' || nookVisibility === 'friends') ? '2px solid var(--accent-color)' : '1px solid var(--border-color)',
                 borderRadius: '12px',
                 padding: '1rem',
                 cursor: 'pointer',
@@ -647,10 +818,10 @@ export const AccountSettingsPage: React.FC = () => {
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                 <span style={{ fontWeight: 800, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <Lock size={18} color={nookVisibility === 'private' ? 'var(--accent-color)' : 'inherit'} />
+                  <Lock size={18} color={(nookVisibility === 'private' || nookVisibility === 'friends') ? 'var(--accent-color)' : 'inherit'} />
                   <span>Private (Friends Only)</span>
                 </span>
-                {nookVisibility === 'private' && <span style={{ fontSize: '0.72rem', background: 'var(--accent-color)', color: '#fff', padding: '0.15rem 0.55rem', borderRadius: '10px', fontWeight: 700 }}>ACTIVE</span>}
+                {(nookVisibility === 'private' || nookVisibility === 'friends') && <span style={{ fontSize: '0.72rem', background: 'var(--accent-color)', color: '#fff', padding: '0.15rem 0.55rem', borderRadius: '10px', fontWeight: 700 }}>ACTIVE</span>}
               </div>
               <p style={{ margin: 0, fontSize: '0.8rem', opacity: 0.75, lineHeight: 1.4 }}>
                 Only accepted friends can view your Nook profile. Unauthenticated users and non-friends will see a private profile message.
@@ -696,21 +867,6 @@ export const AccountSettingsPage: React.FC = () => {
                     <Download size={18} />
                     <span>Install WebNook App to Home Screen</span>
                   </button>
-
-                  {isBannerDismissed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        resetDismissedBanner();
-                        showToast('PWA installation popup banner restored!', 'info');
-                      }}
-                      className="btn-secondary"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}
-                    >
-                      <Smartphone size={16} />
-                      <span>Re-enable Installation Banner Prompt</span>
-                    </button>
-                  )}
                 </div>
               ) : (
                 <div style={{ background: 'rgba(255,255,255,0.05)', padding: '0.85rem 1rem', borderRadius: '10px', border: '1px solid var(--border-color)', marginBottom: '1rem', fontSize: '0.85rem' }}>
@@ -732,33 +888,92 @@ export const AccountSettingsPage: React.FC = () => {
             <span>TOTP Authenticator 2FA</span>
           </div>
 
-          {user?.is_totp_enabled ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', color: '#22c55e', background: 'rgba(34, 197, 94, 0.1)', padding: '0.75rem 1rem', borderRadius: '10px' }}>
+          {user?.is_totp_enabled && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', color: '#22c55e', background: 'rgba(34, 197, 94, 0.1)', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: showRotateTotp ? '1rem' : 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                 <CheckCircle2 size={20} style={{ flexShrink: 0 }} />
                 <span>TOTP Authenticator is enabled on your account.</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsDisableTotpModalOpen(true)}
-                className="btn-secondary"
-                style={{ padding: '0.4rem 0.85rem', fontSize: '0.82rem', color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.45)' }}
-              >
-                Disable TOTP 2FA
-              </button>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRotateTotp(prev => !prev);
+                    setTotpQr(null);
+                    setTotpSecret(null);
+                  }}
+                  className="btn-secondary"
+                  style={{ padding: '0.4rem 0.85rem', fontSize: '0.82rem' }}
+                >
+                  {showRotateTotp ? 'Cancel Rotation' : 'Rotate TOTP Key'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsDisableTotpModalOpen(true)}
+                  className="btn-secondary"
+                  style={{ padding: '0.4rem 0.85rem', fontSize: '0.82rem', color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.45)' }}
+                >
+                  Disable TOTP 2FA
+                </button>
+              </div>
             </div>
-          ) : (
+          )}
+
+          {(!user?.is_totp_enabled || showRotateTotp) && (
             <div>
               <p style={{ fontSize: '0.9rem', opacity: 0.8, marginBottom: '1rem' }}>
-                Secure your account with authenticator apps like Google Authenticator or Authy.
+                {user?.is_totp_enabled
+                  ? 'Generate a new TOTP secret to replace your existing authenticator configuration.'
+                  : 'Secure your account with authenticator apps like Google Authenticator or Authy.'}
               </p>
               {!totpQr ? (
-                <button onClick={handleSetupTotp} className="btn-secondary">Generate TOTP QR Code</button>
+                <form onSubmit={handleSetupTotp} style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Enter current password..."
+                    value={totpSetupPassword}
+                    onChange={e => setTotpSetupPassword(e.target.value)}
+                    style={{ width: '210px', padding: '0.5rem 0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
+                  />
+                  {user?.is_totp_enabled && (
+                    <input
+                      type="text"
+                      required
+                      placeholder="Current 6-digit code"
+                      value={totpSetupCode}
+                      onChange={e => setTotpSetupCode(e.target.value)}
+                      style={{ width: '170px', padding: '0.5rem 0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', textAlign: 'center' }}
+                    />
+                  )}
+                  <button type="submit" disabled={isSettingUpTotp} className="btn-secondary">
+                    {isSettingUpTotp ? 'Generating...' : user?.is_totp_enabled ? 'Generate New TOTP QR Code' : 'Generate TOTP QR Code'}
+                  </button>
+                </form>
               ) : (
-                <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center' }}>
-                  <img src={totpQr} alt="TOTP QR" style={{ width: '150px', height: '150px', borderRadius: '10px', background: '#fff', padding: '5px' }} />
-                  <div style={{ flex: 1 }}>
-                    <p style={{ fontSize: '0.85rem', marginBottom: '0.5rem' }}>Scan this QR code in your authenticator app, then enter the 6-digit verification code below:</p>
+                <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                  <img src={totpQr} alt="TOTP QR" style={{ width: '150px', height: '150px', borderRadius: '10px', background: '#fff', padding: '5px', flexShrink: 0 }} />
+                  <div style={{ flex: 1, minWidth: '220px' }}>
+                    <p style={{ fontSize: '0.85rem', marginBottom: '0.5rem' }}>Scan this QR code in your authenticator app (or enter the manual key below), then confirm with the 6-digit verification code:</p>
+                    {totpSecret && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
+                        <code style={{ fontSize: '0.8rem', background: 'rgba(0,0,0,0.35)', padding: '0.35rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-color)', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                          {totpSecret}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await copyToClipboard(totpSecret);
+                            showToast(ok ? 'Manual TOTP key copied!' : 'Could not copy key', ok ? 'info' : 'error');
+                          }}
+                          className="btn-secondary"
+                          style={{ padding: '0.3rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                        >
+                          <Copy size={12} />
+                          <span>Copy Key</span>
+                        </button>
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
                       <input
                         type="text"
@@ -767,7 +982,7 @@ export const AccountSettingsPage: React.FC = () => {
                         onChange={e => setTotpCodeInput(e.target.value)}
                         style={{ width: '120px', padding: '0.5rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', textAlign: 'center' }}
                       />
-                      <button onClick={handleVerifyTotp} className="btn-primary">Enable TOTP</button>
+                      <button type="button" onClick={handleVerifyTotp} className="btn-primary">Enable TOTP</button>
                     </div>
                   </div>
                 </div>
@@ -783,21 +998,78 @@ export const AccountSettingsPage: React.FC = () => {
             <span>Passkeys & Hardware Keys (WebAuthn)</span>
           </div>
           <p style={{ fontSize: '0.9rem', opacity: 0.8, marginBottom: '1rem' }}>
-            Passkeys allow instant, passwordless biometrics (FaceID, TouchID, YubiKey) login.
+            Passkeys allow instant, passwordless biometrics (FaceID, TouchID, YubiKey) login. Confirm your current password{user?.is_totp_enabled ? ' and 2FA code' : ''} before adding or removing a passkey.
           </p>
 
-          <button onClick={handleRegisterPasskey} className="btn-primary" style={{ marginBottom: '1rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <KeyRound size={16} style={{ flexShrink: 0 }} />
-            <span>Register New Passkey</span>
-          </button>
+          <form onSubmit={handleRegisterPasskey} style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
+            <input
+              type="password"
+              required
+              placeholder="Current password..."
+              value={passkeyPassword}
+              onChange={e => setPasskeyPassword(e.target.value)}
+              style={{ width: '195px', padding: '0.5rem 0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
+            />
+            {user?.is_totp_enabled && (
+              <input
+                type="text"
+                required
+                placeholder="6-digit TOTP code"
+                value={passkeyTotpCode}
+                onChange={e => setPasskeyTotpCode(e.target.value)}
+                style={{ width: '155px', padding: '0.5rem 0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', textAlign: 'center' }}
+              />
+            )}
+            <button type="submit" className="btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <KeyRound size={16} style={{ flexShrink: 0 }} />
+              <span>Register New Passkey</span>
+            </button>
+          </form>
 
           {passkeys.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               <h4 style={{ fontSize: '0.85rem', opacity: 0.7 }}>Your Registered Passkeys:</h4>
               {passkeys.map(pk => (
-                <div key={pk.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(0,0,0,0.2)', padding: '0.6rem 0.85rem', borderRadius: '8px' }}>
-                  <span style={{ fontSize: '0.85rem', fontFamily: 'monospace' }}>Passkey ID: {pk.id.substring(0, 16)}...</span>
-                  <Trash2 size={16} style={{ cursor: 'pointer', color: '#ef4444', flexShrink: 0 }} onClick={() => handleDeletePasskey(pk.id)} />
+                <div key={pk.id} style={{ background: 'rgba(0,0,0,0.2)', padding: '0.6rem 0.85rem', borderRadius: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.85rem', fontFamily: 'monospace' }}>Passkey ID: {pk.id.substring(0, 16)}...</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingDeletePasskeyId(pendingDeletePasskeyId === pk.id ? null : pk.id);
+                        setDeletePasskeyPassword('');
+                        setDeletePasskeyTotpCode('');
+                      }}
+                      title="Remove passkey"
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444', padding: '0.2rem', display: 'inline-flex', alignItems: 'center' }}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                  {pendingDeletePasskeyId === pk.id && (
+                    <form onSubmit={handleDeletePasskey} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.6rem', paddingTop: '0.6rem', borderTop: '1px solid var(--border-color)' }}>
+                      <input
+                        type="password"
+                        required
+                        placeholder="Confirm password..."
+                        value={deletePasskeyPassword}
+                        onChange={e => setDeletePasskeyPassword(e.target.value)}
+                        style={{ flex: '1 1 160px', padding: '0.42rem 0.65rem', borderRadius: '6px', background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)', color: 'var(--text-main)', fontSize: '0.82rem' }}
+                      />
+                      {user?.is_totp_enabled && (
+                        <input
+                          type="text"
+                          required
+                          placeholder="6-digit TOTP"
+                          value={deletePasskeyTotpCode}
+                          onChange={e => setDeletePasskeyTotpCode(e.target.value)}
+                          style={{ width: '130px', padding: '0.42rem 0.65rem', borderRadius: '6px', background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)', color: 'var(--text-main)', textAlign: 'center', fontSize: '0.82rem' }}
+                        />
+                      )}
+                      <button type="submit" className="btn-primary" style={{ background: '#ef4444', padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}>Remove</button>
+                      <button type="button" onClick={() => setPendingDeletePasskeyId(null)} className="btn-secondary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}>Cancel</button>
+                    </form>
+                  )}
                 </div>
               ))}
             </div>
@@ -915,10 +1187,12 @@ export const AccountSettingsPage: React.FC = () => {
             <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>Quick Reactions List (Comma separated emojis)</label>
             <input
               type="text"
-              value={reactionEmojis.join(', ')}
+              value={reactionEmojisText}
               onChange={e => {
-                const split = e.target.value.split(',').map(s => s.trim()).filter(Boolean);
-                setReactionEmojis(split.length > 0 ? split : ['👍', '❤️', '😂', '🔥', '😮', '🎉']);
+                const raw = e.target.value;
+                setReactionEmojisText(raw);
+                const split = raw.split(',').map(s => s.trim()).filter(Boolean);
+                if (split.length > 0) setReactionEmojis(split);
               }}
               style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', boxSizing: 'border-box' }}
             />
@@ -928,6 +1202,101 @@ export const AccountSettingsPage: React.FC = () => {
             <Save size={16} />
             <span>Save Reaction Preferences</span>
           </button>
+        </div>
+
+        {/* Active Sessions & Devices */}
+        <div className="nook-panel" style={{ marginTop: '1.5rem' }}>
+          <div className="nook-panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Monitor size={20} style={{ flexShrink: 0 }} />
+              <span>Active Sessions &amp; Devices</span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => handleRevokeAllSessions(false)}
+                className="btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+              >
+                Sign Out Other Devices
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRevokeAllSessions(true)}
+                className="btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.45)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <LogOut size={14} />
+                <span>Sign Out All Devices</span>
+              </button>
+            </div>
+          </div>
+          <p style={{ fontSize: '0.85rem', opacity: 0.8, marginBottom: '1rem' }}>
+            Manage your active HttpOnly session cookies across browsers and devices.
+          </p>
+          {isLoadingSessions ? (
+            <p style={{ fontSize: '0.85rem', opacity: 0.7 }}>Loading active sessions...</p>
+          ) : sessions.length === 0 ? (
+            <p style={{ fontSize: '0.85rem', opacity: 0.7 }}>No active tracked sessions found.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              {sessions.map((sess) => (
+                <div
+                  key={sess.jti}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    flexWrap: 'wrap',
+                    padding: '0.7rem 0.9rem',
+                    borderRadius: '10px',
+                    background: 'rgba(0,0,0,0.22)',
+                    border: sess.is_current ? '1px solid var(--accent-color)' : '1px solid var(--border-color)'
+                  }}
+                >
+                  <div style={{ minWidth: '200px', flex: 1 }}>
+                    <div style={{ fontSize: '0.86rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span style={{ wordBreak: 'break-word' }}>{sess.user_agent || 'Web Browser'}</span>
+                      {sess.is_current && (
+                        <span style={{ fontSize: '0.7rem', padding: '0.12rem 0.45rem', borderRadius: '999px', background: 'rgba(34, 197, 94, 0.18)', color: '#4ade80', fontWeight: 700 }}>
+                          This Device
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.76rem', opacity: 0.7, marginTop: '0.2rem' }}>
+                      IP: {sess.ip_address || 'unknown'} • Last seen: {sess.last_seen_at ? formatSmartNotificationTime(sess.last_seen_at) : 'recently'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRevokeSession(sess.jti, sess.is_current)}
+                    className="btn-secondary"
+                    style={{ fontSize: '0.78rem', padding: '0.35rem 0.7rem', color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.4)' }}
+                  >
+                    {sess.is_current ? 'Sign Out' : 'Revoke'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Personal Media Library Link */}
+        <div className="nook-panel" style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+          <div>
+            <div className="nook-panel-header" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+              <HardDrive size={20} style={{ flexShrink: 0 }} />
+              <span>Personal Media Library &amp; Quotas</span>
+            </div>
+            <p style={{ fontSize: '0.85rem', opacity: 0.8, margin: 0 }}>
+              View all uploaded avatars, banners, audio tracks, and stickers, monitor storage usage, and clean up unreferenced files.
+            </p>
+          </div>
+          <Link to="/media" className="btn-secondary" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+            <HardDrive size={16} />
+            <span>Open Media Library</span>
+          </Link>
         </div>
 
         {/* Danger Zone: Account Deletion Card */}
@@ -1049,25 +1418,91 @@ export const AccountSettingsPage: React.FC = () => {
                   marginTop: '0.5rem'
                 }}
               />
+              <input
+                type="password"
+                placeholder="Enter your current password to confirm"
+                value={deletePassword}
+                onChange={e => setDeletePassword(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '0.75rem',
+                  borderRadius: '8px',
+                  background: 'rgba(0,0,0,0.3)',
+                  border: '1px solid var(--border-color)',
+                  color: '#ffffff',
+                  fontSize: '0.92rem',
+                  boxSizing: 'border-box',
+                  marginTop: '0.65rem'
+                }}
+              />
+              {user?.is_totp_enabled && (
+                <input
+                  type="text"
+                  placeholder="Current 6-digit authenticator code"
+                  value={deleteTotpCode}
+                  onChange={e => setDeleteTotpCode(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.75rem',
+                    borderRadius: '8px',
+                    background: 'rgba(0,0,0,0.3)',
+                    border: '1px solid var(--border-color)',
+                    color: '#ffffff',
+                    fontSize: '0.92rem',
+                    boxSizing: 'border-box',
+                    marginTop: '0.65rem',
+                    textAlign: 'center'
+                  }}
+                />
+              )}
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-              <button type="button" onClick={() => setDeleteModalStep(0)} className="btn-secondary" disabled={isDeleting}>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteModalStep(0);
+                  setDeletePassword('');
+                  setDeleteTotpCode('');
+                }}
+                className="btn-secondary"
+                disabled={isDeleting}
+              >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={isDeleting || (deleteConfirmText.trim() !== user?.username && deleteConfirmText.trim() !== 'DELETE')}
+                disabled={
+                  isDeleting ||
+                  (deleteConfirmText.trim() !== user?.username && deleteConfirmText.trim() !== 'DELETE') ||
+                  !deletePassword ||
+                  (Boolean(user?.is_totp_enabled) && !deleteTotpCode.trim())
+                }
                 onClick={handleDeleteAccount}
                 style={{
-                  background: (deleteConfirmText.trim() === user?.username || deleteConfirmText.trim() === 'DELETE') ? '#ef4444' : 'rgba(239, 68, 68, 0.3)',
+                  background:
+                    (deleteConfirmText.trim() === user?.username || deleteConfirmText.trim() === 'DELETE') &&
+                    deletePassword &&
+                    (!user?.is_totp_enabled || deleteTotpCode.trim())
+                      ? '#ef4444'
+                      : 'rgba(239, 68, 68, 0.3)',
                   color: '#ffffff',
                   border: 'none',
                   borderRadius: 'var(--border-radius-btn)',
                   padding: '0.6rem 1.2rem',
                   fontWeight: 800,
-                  cursor: (deleteConfirmText.trim() === user?.username || deleteConfirmText.trim() === 'DELETE') ? 'pointer' : 'not-allowed',
-                  opacity: (deleteConfirmText.trim() === user?.username || deleteConfirmText.trim() === 'DELETE') ? 1 : 0.5
+                  cursor:
+                    (deleteConfirmText.trim() === user?.username || deleteConfirmText.trim() === 'DELETE') &&
+                    deletePassword &&
+                    (!user?.is_totp_enabled || deleteTotpCode.trim())
+                      ? 'pointer'
+                      : 'not-allowed',
+                  opacity:
+                    (deleteConfirmText.trim() === user?.username || deleteConfirmText.trim() === 'DELETE') &&
+                    deletePassword &&
+                    (!user?.is_totp_enabled || deleteTotpCode.trim())
+                      ? 1
+                      : 0.5
                 }}
               >
                 {isDeleting ? 'Deleting Account...' : 'Confirm Permanent Account Deletion'}
@@ -1086,24 +1521,25 @@ export const AccountSettingsPage: React.FC = () => {
               <button type="button" onClick={() => setIsDisableTotpModalOpen(false)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}><X size={18} /></button>
             </div>
             <p style={{ fontSize: '0.85rem', opacity: 0.82, lineHeight: 1.5, marginBottom: '1rem' }}>
-              To confirm disabling Two-Factor Authentication, enter your account password or a valid 6-digit authenticator code.
+              To confirm disabling Two-Factor Authentication, enter <strong>both</strong> your account password and your current 6-digit authenticator code.
             </p>
             <form onSubmit={handleDisableTotp} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.25rem' }}>Account Password</label>
                 <input
                   type="password"
+                  required
                   value={disableTotpPassword}
                   onChange={e => setDisableTotpPassword(e.target.value)}
                   placeholder="••••••••"
                   style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
                 />
               </div>
-              <div style={{ textAlign: 'center', fontSize: '0.75rem', opacity: 0.6 }}>— OR —</div>
               <div>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.25rem' }}>Current 6-Digit Authenticator Code</label>
                 <input
                   type="text"
+                  required
                   value={disableTotpCode}
                   onChange={e => setDisableTotpCode(e.target.value)}
                   placeholder="123456"
@@ -1132,7 +1568,7 @@ export const AccountSettingsPage: React.FC = () => {
                   <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: 'var(--accent-color)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <span>{brandAppName}</span>
                     <span style={{ fontSize: '0.75rem', padding: '0.15rem 0.55rem', borderRadius: '12px', background: 'var(--accent-color)', color: '#fff', fontWeight: 700 }}>
-                      {aboutInfo?.currentVersion || 'v3.4.0'}
+                      {aboutInfo?.currentVersion || 'v3.5.0'}
                     </span>
                   </h3>
                   <div style={{ fontSize: '0.78rem', opacity: 0.7, marginTop: '2px' }}>Powered by WebNook • Cozy Social Spaces</div>
@@ -1167,7 +1603,7 @@ export const AccountSettingsPage: React.FC = () => {
                       <span>Current Release</span>
                     </div>
                     <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent-color)' }}>
-                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.4.0'}
+                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.5.0'}
                     </div>
                   </div>
                 </div>
@@ -1179,7 +1615,7 @@ export const AccountSettingsPage: React.FC = () => {
                     <span>Latest Release Notes & Features:</span>
                   </div>
                   <p style={{ fontSize: '0.83rem', lineHeight: 1.5, opacity: 0.9, margin: 0, whiteSpace: 'pre-wrap' }}>
-                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.4.0 brings comprehensive security hardening, dynamic Terms & Conditions and Privacy Policy generation with mandatory login gating, password reset emails & pages, FFmpeg audio fixes, a 23-theme engine overhaul with custom Style & Pop overrides, and a dual-anchor Visual Sticker Studio.'}
+                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.5.0 delivers AST-sandboxed custom CSS, hardened HttpOnly session revocation, real-time SSE messaging, invite-only registration, Friend Bulletins, Home Activity Feed, Personal Media Library quotas, lossy WebP media optimization, and non-root Docker hardening.'}
                   </p>
                 </div>
 

@@ -1,10 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
-import { queryOne } from '../db/connection';
-import { getJwtSecret, parseCookies } from '../utils/security';
 import { getCurrentLegalVersion } from '../services/legalService';
+import {
+  JWT_SECRET,
+  extractRequestToken,
+  validateTokenAndSession,
+  ValidatedSessionUser
+} from '../services/sessionService';
 
-export const JWT_SECRET = getJwtSecret();
+export { JWT_SECRET };
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -12,7 +15,9 @@ export interface AuthenticatedRequest extends Request {
     username: string;
     email: string;
     role: string;
+    jti: string;
     terms_accepted_version?: string;
+    session_expires_at?: string;
   };
 }
 
@@ -22,28 +27,26 @@ const TERMS_EXEMPT_PATHS = new Set([
   '/api/auth/logout'
 ]);
 
-export async function authenticateToken(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const authHeader = req.headers['authorization'];
-  let token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
-
-  if (!token) {
-    const cookies = parseCookies(req.headers.cookie);
-    token = cookies.token;
+export async function resolveOptionalAuthUser(req: Request): Promise<ValidatedSessionUser | null> {
+  const token = extractRequestToken(req);
+  if (!token) return null;
+  const sessionUser = await validateTokenAndSession(token);
+  if (!sessionUser || sessionUser.is_disabled || sessionUser.role === 'system') {
+    return null;
   }
+  return sessionUser;
+}
 
+export async function authenticateToken(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const token = extractRequestToken(req);
   if (!token) {
     return res.status(401).json({ error: 'Authentication required' });
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { id: number; username: string; email: string; role: string };
-
-    const dbUser = await queryOne<any>(
-      'SELECT id, username, email, role, is_disabled, disabled_reason, terms_accepted_version FROM users WHERE id = ?',
-      [decoded.id]
-    );
-    if (!dbUser) {
-      return res.status(401).json({ error: 'User no longer exists' });
+    const dbUser = await validateTokenAndSession(token);
+    if (!dbUser || dbUser.role === 'system') {
+      return res.status(401).json({ error: 'Invalid, expired, or revoked session' });
     }
 
     if (dbUser.is_disabled) {
@@ -71,10 +74,12 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
       username: dbUser.username,
       email: dbUser.email,
       role: dbUser.role,
-      terms_accepted_version: acceptedVersion
+      jti: dbUser.jti,
+      terms_accepted_version: acceptedVersion,
+      session_expires_at: dbUser.expires_at
     };
     next();
-  } catch (err) {
+  } catch {
     return res.status(403).json({ error: 'Invalid or expired token' });
   }
 }

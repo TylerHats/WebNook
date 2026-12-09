@@ -3,13 +3,23 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { execute, query, queryOne } from '../db/connection';
-import { JWT_SECRET, authenticateToken, AuthenticatedRequest } from '../middleware/authMiddleware';
+import { authenticateToken, AuthenticatedRequest, JWT_SECRET } from '../middleware/authMiddleware';
 import { authenticator } from 'otplib';
 import { sendEmailVerificationEmail, sendPasswordResetEmail, getSmtpSettings } from '../services/emailService';
 import { createRateLimiter, getEffectiveBaseUrl } from '../utils/security';
 import { getCurrentLegalVersion } from '../services/legalService';
+import { getCachedSettingsSync } from '../services/settingsCache';
+import {
+  clearSessionCookie,
+  extractRequestToken,
+  issueSessionCookie,
+  listActiveUserSessions,
+  revokeAllUserSessions,
+  revokeSessionByJti
+} from '../services/sessionService';
 
 const router = Router();
+const RESERVED_USERNAMES = new Set(['system', 'bug_reports']);
 
 const loginLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -28,14 +38,6 @@ const resetLimiter = createRateLimiter({
   max: 15,
   message: 'Too many password reset requests. Please try again later.'
 });
-
-function isHttpsRequest(req: Request): boolean {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  return req.secure || proto === 'https';
-}
 
 export async function getPasswordRequirements() {
   const rows = await query<any>('SELECT key, value FROM system_settings WHERE key LIKE "pwd_%"');
@@ -81,15 +83,48 @@ router.get('/password-requirements', async (req: Request, res: Response) => {
   try {
     const requirements = await getPasswordRequirements();
     return res.json({ requirements });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to fetch password requirements' });
   }
 });
 
-// Register new user
-router.post('/register', registerLimiter, async (req: Request, res: Response) => {
+// Public registration mode config (invite-only status & setup status)
+router.get('/registration-config', async (req: Request, res: Response) => {
   try {
-    const { username, email, password, display_name, accepted_terms, accepted_terms_version } = req.body;
+    const setupRow = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "setup_completed"');
+    const adminRow = await queryOne<{ count: number }>("SELECT COUNT(*) as count FROM users WHERE role = 'admin'");
+    const setupCompleted = setupRow?.value === 'true' && (adminRow?.count || 0) > 0;
+    const cached = getCachedSettingsSync();
+
+    let inviteOnly = cached.invite_only_registration;
+    if (!cached.loaded) {
+      const inviteRow = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "invite_only_registration"');
+      inviteOnly = inviteRow?.value === 'true';
+    }
+
+    return res.json({
+      setup_completed: setupCompleted,
+      invite_only: inviteOnly
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to load registration config' });
+  }
+});
+
+// Register new user (Blocked until OOBE completes; supports Admin Invite Codes)
+router.post('/register', registerLimiter, async (req: Request, res: Response) => {
+  let claimedInviteId: number | null = null;
+
+  try {
+    const setupRow = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "setup_completed"');
+    const adminCountRow = await queryOne<{ count: number }>("SELECT COUNT(*) as count FROM users WHERE role = 'admin'");
+    if (setupRow?.value !== 'true' || !adminCountRow || adminCountRow.count === 0) {
+      return res.status(403).json({
+        error: 'Initial platform setup has not been completed yet. Please finish the setup wizard first.'
+      });
+    }
+
+    const { username, email, password, display_name, accepted_terms, accepted_terms_version, invite_code } = req.body;
 
     if (!username || !email || !password) {
       return res.status(400).json({ error: 'Username, email, and password are required' });
@@ -108,46 +143,100 @@ router.post('/register', registerLimiter, async (req: Request, res: Response) =>
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return res.status(400).json({ error: 'Please enter a valid email address' });
+    if (cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address (max 254 characters)' });
     }
 
-    const pwdError = await validatePasswordComplexity(password);
+    const pwdError = await validatePasswordComplexity(String(password));
     if (pwdError) {
       return res.status(400).json({ error: pwdError });
     }
 
-    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
-    if (cleanUsername.length < 3) {
-      return res.status(400).json({ error: 'Username must be at least 3 alphanumeric characters long' });
+    const cleanUsername = String(username).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (cleanUsername.length < 3 || cleanUsername.length > 32) {
+      return res.status(400).json({ error: 'Username must be between 3 and 32 alphanumeric characters long' });
+    }
+    const cleanDisplayName = (display_name ? String(display_name).trim() : '') || cleanUsername;
+    if (cleanDisplayName.length > 80) {
+      return res.status(400).json({ error: 'Display name must be 80 characters or fewer' });
+    }
+    if (RESERVED_USERNAMES.has(cleanUsername)) {
+      return res.status(400).json({ error: 'That username is reserved by the system' });
     }
 
-    // Check if username or email already exists
     const existingUser = await queryOne('SELECT id FROM users WHERE username = ? OR email = ?', [cleanUsername, cleanEmail]);
     if (existingUser) {
       return res.status(400).json({ error: 'Username or Email is already taken' });
     }
 
-    const password_hash = await bcrypt.hash(password, 10);
+    // Enforce invite-only registration when enabled
+    let inviteOnly = getCachedSettingsSync().invite_only_registration;
+    if (!getCachedSettingsSync().loaded) {
+      const row = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "invite_only_registration"');
+      inviteOnly = row?.value === 'true';
+    }
 
-    // Check if this is the first user (make first user admin & auto-verify)
-    const userCount = await queryOne<{ count: number }>('SELECT COUNT(*) as count FROM users');
-    const isFirstUser = !userCount || userCount.count === 0;
-    const role = isFirstUser ? 'admin' : 'user';
-    const isEmailVerified = isFirstUser ? 1 : 0;
-    const onboardingCompleted = isFirstUser ? 1 : 0;
+    if (inviteOnly) {
+      const normalizedCode = String(invite_code || '').trim().toUpperCase();
+      if (!normalizedCode) {
+        return res.status(400).json({ error: 'An invite code is required to register on this instance.' });
+      }
+
+      const inviteRow = await queryOne<any>('SELECT * FROM invite_codes WHERE code = ?', [normalizedCode]);
+      const nowIso = new Date().toISOString();
+
+      if (!inviteRow) {
+        return res.status(403).json({ error: 'Invalid invite code.' });
+      }
+      if (inviteRow.is_revoked) {
+        return res.status(403).json({ error: 'This invite code has been revoked.' });
+      }
+      if (inviteRow.expires_at && inviteRow.expires_at <= nowIso) {
+        return res.status(403).json({ error: 'This invite code has expired.' });
+      }
+      if (inviteRow.max_uses > 0 && inviteRow.uses_count >= inviteRow.max_uses) {
+        return res.status(403).json({ error: 'This invite code has reached its maximum number of uses.' });
+      }
+
+      const claimRes = await execute(
+        `UPDATE invite_codes
+         SET uses_count = uses_count + 1
+         WHERE id = ?
+           AND is_revoked = 0
+           AND (max_uses <= 0 OR uses_count < max_uses)
+           AND (expires_at IS NULL OR expires_at > ?)`,
+        [inviteRow.id, nowIso]
+      );
+      if (claimRes.changes !== 1) {
+        return res.status(403).json({ error: 'Invite code could not be redeemed. It may be expired or exhausted.' });
+      }
+      claimedInviteId = inviteRow.id;
+    }
+
+    const password_hash = await bcrypt.hash(String(password), 10);
+
+    // Public registration NEVER grants admin privileges
+    const role = 'user';
+    const isEmailVerified = 0;
+    const onboardingCompleted = 0;
 
     const result = await execute(
-      'INSERT INTO users (username, email, password_hash, display_name, role, is_email_verified, onboarding_completed, terms_accepted_version, terms_accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)',
-      [cleanUsername, cleanEmail, password_hash, display_name || cleanUsername, role, isEmailVerified, onboardingCompleted, currentLegalVersion]
+      'INSERT INTO users (username, email, password_hash, display_name, role, is_email_verified, onboarding_completed, terms_accepted_version, terms_accepted_at, token_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)',
+      [cleanUsername, cleanEmail, password_hash, cleanDisplayName, role, isEmailVerified, onboardingCompleted, currentLegalVersion]
     );
 
     const userId = result.lastID;
 
-    // Create default Nook profile for user
-    await execute('INSERT INTO nooks (user_id, theme) VALUES (?, ?)', [userId, 'glassmorphism']);
+    if (claimedInviteId !== null) {
+      await execute(
+        'INSERT INTO invite_code_redemptions (invite_code_id, user_id) VALUES (?, ?)',
+        [claimedInviteId, userId]
+      );
+      claimedInviteId = null; // Committed
+    }
 
-    // Insert default widgets (Bio, Top Friends, Spotify, Steam, Guestbook)
+    // Create default Nook profile & widgets for user
+    await execute('INSERT INTO nooks (user_id, theme) VALUES (?, ?)', [userId, 'glassmorphism']);
     const defaultWidgets = [
       { type: 'bio', title: 'About Me', col: 'left', pos: 1 },
       { type: 'music_player', title: 'Nook Playlist', col: 'left', pos: 2 },
@@ -164,50 +253,48 @@ router.post('/register', registerLimiter, async (req: Request, res: Response) =>
       );
     }
 
-    // Send Verification Email if not pre-verified admin
-    if (!isEmailVerified) {
-      const verifyToken = crypto.randomBytes(32).toString('hex');
-      const expiresAt = new Date(Date.now() + 86400000).toISOString(); // 24 hours
-      await execute('INSERT INTO email_verifications (token, user_id, expires_at) VALUES (?, ?, ?)', [
-        verifyToken,
-        userId,
-        expiresAt
-      ]);
+    // Send Verification Email
+    const verifyToken = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 86400000).toISOString();
+    await execute('INSERT INTO email_verifications (token, user_id, expires_at) VALUES (?, ?, ?)', [
+      verifyToken,
+      userId,
+      expiresAt
+    ]);
 
-      const baseUrl = await getEffectiveBaseUrl(req);
-      sendEmailVerificationEmail(cleanEmail, cleanUsername, verifyToken, baseUrl);
-    }
+    const baseUrl = await getEffectiveBaseUrl(req);
+    sendEmailVerificationEmail(cleanEmail, cleanUsername, verifyToken, baseUrl);
 
-    const token = jwt.sign(
-      { id: userId, username: cleanUsername, email: cleanEmail, role },
-      JWT_SECRET,
-      { expiresIn: '7d' }
-    );
-
-    res.cookie('token', token, {
-      maxAge: 7 * 86400 * 1000,
-      sameSite: 'lax',
-      path: '/',
-      secure: isHttpsRequest(req)
+    await issueSessionCookie(req, res, {
+      id: userId,
+      username: cleanUsername,
+      email: cleanEmail,
+      role,
+      token_version: 1
     });
 
     return res.json({
-      message: isEmailVerified ? 'Account registered successfully' : 'Account registered! Please check your email to verify your address.',
-      token,
+      message: 'Account registered! Please check your email to verify your address.',
       user: {
         id: userId,
         username: cleanUsername,
         email: cleanEmail,
         display_name: display_name || cleanUsername,
         role,
-        is_email_verified: !!isEmailVerified,
-        onboarding_completed: !!onboardingCompleted,
+        is_email_verified: false,
+        onboarding_completed: false,
         terms_accepted_version: currentLegalVersion,
         required_terms_version: currentLegalVersion,
         requires_terms_acceptance: false
       }
     });
   } catch (err: any) {
+    if (claimedInviteId !== null) {
+      await execute(
+        'UPDATE invite_codes SET uses_count = CASE WHEN uses_count > 0 THEN uses_count - 1 ELSE 0 END WHERE id = ?',
+        [claimedInviteId]
+      ).catch(() => {});
+    }
     console.error('Registration error:', err);
     return res.status(500).json({ error: 'Failed to register account' });
   }
@@ -222,17 +309,17 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Username/Email and Password are required' });
     }
 
-    const input = usernameOrEmail.trim().toLowerCase();
+    const input = String(usernameOrEmail).trim().toLowerCase();
     const user = await queryOne<any>(
       'SELECT * FROM users WHERE username = ? OR email = ?',
       [input, input]
     );
 
-    if (!user) {
+    if (!user || user.role === 'system') {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    const isMatch = await bcrypt.compare(password, user.password_hash);
+    const isMatch = await bcrypt.compare(String(password), user.password_hash);
     if (!isMatch) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
@@ -252,7 +339,7 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
         });
       }
 
-      const isValidTotp = authenticator.check(totp_code, user.totp_secret);
+      const isValidTotp = authenticator.check(String(totp_code), user.totp_secret);
       if (!isValidTotp) {
         return res.status(401).json({ error: 'Invalid 2FA authentication code' });
       }
@@ -262,21 +349,15 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     const acceptedVersion = (user.terms_accepted_version || '').trim();
     const requiresTermsAcceptance = acceptedVersion !== currentLegalVersion;
 
-    const token = jwt.sign(
-      { id: user.id, username: user.username, email: user.email, role: user.role },
-      JWT_SECRET,
-      { expiresIn: '7d' }
-    );
-
-    res.cookie('token', token, {
-      maxAge: 7 * 86400 * 1000,
-      sameSite: 'lax',
-      path: '/',
-      secure: isHttpsRequest(req)
+    await issueSessionCookie(req, res, {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      token_version: user.token_version || 1
     });
 
     return res.json({
-      token,
       user: {
         id: user.id,
         username: user.username,
@@ -329,8 +410,60 @@ router.get('/me', authenticateToken, async (req: AuthenticatedRequest, res: Resp
         requires_terms_acceptance: requiresTermsAcceptance
       }
     });
-  } catch (err: any) {
+  } catch {
     return res.status(500).json({ error: 'Failed to fetch user' });
+  }
+});
+
+// List active sessions for the current user
+router.get('/sessions', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const sessions = await listActiveUserSessions(req.user!.id, req.user!.jti);
+    return res.json({ sessions });
+  } catch {
+    return res.status(500).json({ error: 'Failed to fetch active sessions' });
+  }
+});
+
+// Revoke a specific session belonging to the current user
+router.delete('/sessions/:jti', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const targetJti = String(req.params.jti || '').trim();
+    if (!targetJti) {
+      return res.status(400).json({ error: 'Session ID is required' });
+    }
+
+    const revoked = await revokeSessionByJti(targetJti, req.user!.id);
+    if (!revoked) {
+      return res.status(404).json({ error: 'Session not found or already revoked' });
+    }
+
+    if (targetJti === req.user!.jti) {
+      clearSessionCookie(req, res);
+    }
+
+    return res.json({ message: 'Session revoked successfully', revoked_current: targetJti === req.user!.jti });
+  } catch {
+    return res.status(500).json({ error: 'Failed to revoke session' });
+  }
+});
+
+// Revoke all sessions (preserving current cookie & SSE when include_current !== true)
+router.post('/sessions/revoke-all', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const includeCurrent = req.body?.include_current === true;
+    const userId = req.user!.id;
+
+    if (includeCurrent) {
+      await revokeAllUserSessions(userId);
+      clearSessionCookie(req, res);
+      return res.json({ message: 'All sessions signed out across all devices.', signed_out_current: true });
+    }
+
+    await revokeAllUserSessions(userId, req.user!.jti);
+    return res.json({ message: 'Signed out of all other devices successfully.', signed_out_current: false });
+  } catch {
+    return res.status(500).json({ error: 'Failed to revoke sessions' });
   }
 });
 
@@ -362,19 +495,28 @@ router.post('/accept-terms', authenticateToken, async (req: AuthenticatedRequest
       requires_terms_acceptance: false,
       message: 'Terms & Conditions and Privacy Policy accepted.'
     });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to record terms acceptance' });
   }
 });
 
-// Logout endpoint to clear session cookie cleanly
-router.post('/logout', (req: Request, res: Response) => {
-  res.clearCookie('token', { path: '/' });
+// Logout endpoint: revokes current session server-side and clears HttpOnly cookie
+router.post('/logout', async (req: Request, res: Response) => {
+  try {
+    const token = extractRequestToken(req);
+    if (token) {
+      const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as any;
+      if (decoded?.jti && decoded?.id) {
+        await revokeSessionByJti(String(decoded.jti), Number(decoded.id));
+      }
+    }
+  } catch {}
+  clearSessionCookie(req, res);
   return res.json({ message: 'Logged out successfully' });
 });
 
 // Verify Email Token
-router.get('/verify-email', async (req: Request, res: Response) => {
+router.get('/verify-email', resetLimiter, async (req: Request, res: Response) => {
   try {
     const tokenParam = (req.query.token as string) || '';
     if (!tokenParam) {
@@ -387,14 +529,12 @@ router.get('/verify-email', async (req: Request, res: Response) => {
     );
 
     if (record) {
-      // Check if user is already verified
       const user = await queryOne<any>('SELECT is_email_verified FROM users WHERE id = ?', [record.user_id]);
       if (user && user.is_email_verified) {
         await execute('DELETE FROM email_verifications WHERE token = ?', [tokenParam]);
         return res.json({ already_verified: true, message: 'Your email address is already verified! ✨' });
       }
 
-      // Verify token freshness
       if (new Date(record.expires_at).getTime() < Date.now()) {
         return res.status(400).json({ error: 'Verification token has expired. Please request a new verification link.' });
       }
@@ -406,13 +546,13 @@ router.get('/verify-email', async (req: Request, res: Response) => {
     }
 
     return res.status(400).json({ error: 'Invalid or expired verification link' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to verify email' });
   }
 });
 
 // Resend Verification Email
-router.post('/resend-verification', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/resend-verification', authenticateToken, resetLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const user = await queryOne<any>('SELECT id, username, email, is_email_verified FROM users WHERE id = ?', [req.user!.id]);
     if (!user) return res.status(404).json({ error: 'User not found' });
@@ -447,7 +587,7 @@ router.post('/resend-verification', authenticateToken, async (req: Authenticated
     return res.json({
       message: `Verification email resent to ${user.email}`
     });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to resend verification email' });
   }
 });
@@ -468,10 +608,10 @@ router.post('/forgot-password', resetLimiter, async (req: Request, res: Response
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
-    const user = await queryOne<any>('SELECT id, username, email, is_disabled FROM users WHERE email = ?', [cleanEmail]);
+    const user = await queryOne<any>("SELECT id, username, email, is_disabled, role FROM users WHERE email = ? AND role != 'system'", [cleanEmail]);
     if (user && !user.is_disabled) {
       const resetToken = crypto.randomBytes(32).toString('hex');
-      const expiresAt = new Date(Date.now() + 3600000).toISOString(); // 1 hour
+      const expiresAt = new Date(Date.now() + 3600000).toISOString();
 
       await execute('DELETE FROM password_resets WHERE user_id = ?', [user.id]);
       await execute(
@@ -486,7 +626,7 @@ router.post('/forgot-password', resetLimiter, async (req: Request, res: Response
     return res.json({
       message: 'If an account exists with that email address, a password reset link has been sent.'
     });
-  } catch (err: any) {
+  } catch {
     return res.status(500).json({ error: 'Failed to process password reset' });
   }
 });
@@ -508,7 +648,7 @@ router.get('/reset-password/validate', resetLimiter, async (req: Request, res: R
   }
 });
 
-// Reset Password confirmation
+// Reset Password confirmation (revokes all active sessions)
 router.post('/reset-password', resetLimiter, async (req: Request, res: Response) => {
   try {
     const resetToken = String(req.body.reset_token || req.body.token || '').trim();
@@ -518,7 +658,7 @@ router.post('/reset-password', resetLimiter, async (req: Request, res: Response)
       return res.status(400).json({ error: 'Reset token and new password are required' });
     }
 
-    const pwdError = await validatePasswordComplexity(newPassword);
+    const pwdError = await validatePasswordComplexity(String(newPassword));
     if (pwdError) {
       return res.status(400).json({ error: pwdError });
     }
@@ -532,12 +672,13 @@ router.post('/reset-password', resetLimiter, async (req: Request, res: Response)
       return res.status(400).json({ error: 'Invalid or expired password reset token' });
     }
 
-    const password_hash = await bcrypt.hash(newPassword, 10);
+    const password_hash = await bcrypt.hash(String(newPassword), 10);
     await execute('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [password_hash, resetRecord.user_id]);
     await execute('DELETE FROM password_resets WHERE user_id = ?', [resetRecord.user_id]);
+    await revokeAllUserSessions(resetRecord.user_id);
 
     return res.json({ message: 'Password reset successfully. You may now login.' });
-  } catch (err: any) {
+  } catch {
     return res.status(500).json({ error: 'Failed to reset password' });
   }
 });

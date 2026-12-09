@@ -10,10 +10,10 @@ import {
   verifyAuthenticationResponse
 } from '@simplewebauthn/server';
 import { execute, query, queryOne } from '../db/connection';
-import { authenticateToken, AuthenticatedRequest, JWT_SECRET } from '../middleware/authMiddleware';
-import jwt from 'jsonwebtoken';
+import { authenticateToken, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { createRateLimiter, getEffectiveBaseUrl } from '../utils/security';
 import { getCurrentLegalVersion } from '../services/legalService';
+import { issueSessionCookie } from '../services/sessionService';
 
 const router = Router();
 const RP_NAME = 'WebNook Platform';
@@ -21,6 +21,7 @@ const RP_NAME = 'WebNook Platform';
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const challenges = new Map<string, { challenge: string; expiresAt: number }>();
 
+const MAX_CHALLENGES = 5000;
 const challengeSweeper = setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of challenges.entries()) {
@@ -32,7 +33,19 @@ const challengeSweeper = setInterval(() => {
 challengeSweeper.unref();
 
 function setChallenge(key: string, challenge: string) {
-  challenges.set(key, { challenge, expiresAt: Date.now() + CHALLENGE_TTL_MS });
+  const now = Date.now();
+  if (!challenges.has(key) && challenges.size >= MAX_CHALLENGES) {
+    for (const [k, entry] of challenges.entries()) {
+      if (entry.expiresAt <= now) {
+        challenges.delete(k);
+      }
+    }
+    if (challenges.size >= MAX_CHALLENGES) {
+      const oldestKey = challenges.keys().next().value;
+      if (oldestKey !== undefined) challenges.delete(oldestKey);
+    }
+  }
+  challenges.set(key, { challenge, expiresAt: now + CHALLENGE_TTL_MS });
 }
 
 function consumeChallenge(key: string): string | null {
@@ -51,19 +64,28 @@ const mfaVerifyLimiter = createRateLimiter({
 
 async function getExpectedOrigins(req: Request): Promise<string[]> {
   const origins = new Set<string>();
-  try {
-    const effective = await getEffectiveBaseUrl(req);
-    origins.add(new URL(effective).origin);
-  } catch {}
+  let hasExplicitOrigin = false;
+
+  const siteRow = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "site_url"');
+  if (siteRow?.value) {
+    try {
+      origins.add(new URL(siteRow.value.trim()).origin);
+      hasExplicitOrigin = true;
+    } catch {}
+  }
   if (process.env.ORIGIN) {
     try {
       origins.add(new URL(process.env.ORIGIN).origin);
+      hasExplicitOrigin = true;
     } catch {}
   }
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-  if (host && /^[a-zA-Z0-9._:-]+$/.test(host)) {
-    origins.add(`${proto === 'https' ? 'https' : 'http'}://${host}`);
+
+  if (!hasExplicitOrigin) {
+    const proto = String(req.protocol || 'http').trim().toLowerCase() === 'https' ? 'https' : 'http';
+    const host = String(req.get('host') || req.headers.host || '').split(',')[0].trim();
+    if (host && /^[a-zA-Z0-9._:-]+$/.test(host)) {
+      origins.add(`${proto}://${host}`);
+    }
   }
   return Array.from(origins);
 }
@@ -74,23 +96,74 @@ async function getRpId(req: Request): Promise<string> {
     const effective = await getEffectiveBaseUrl(req);
     return new URL(effective).hostname;
   } catch {
-    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+    const hostHeader = String(req.get('host') || req.headers.host || 'localhost').split(',')[0].trim();
     return hostHeader.split(':')[0];
   }
 }
 
+async function verifyPasswordAndActiveTotp(
+  userId: number,
+  password: any,
+  totpCode: any
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (!password || !String(password)) {
+    return { ok: false, status: 400, error: 'Current password is required to modify authentication credentials' };
+  }
+  const dbUser = await queryOne<any>(
+    'SELECT password_hash, is_totp_enabled, totp_secret FROM users WHERE id = ?',
+    [userId]
+  );
+  if (!dbUser) {
+    return { ok: false, status: 404, error: 'User not found' };
+  }
+  const passwordValid = await bcrypt.compare(String(password), dbUser.password_hash);
+  if (!passwordValid) {
+    return { ok: false, status: 401, error: 'Invalid account password' };
+  }
+  if (dbUser.is_totp_enabled && dbUser.totp_secret) {
+    if (!totpCode || !authenticator.check(String(totpCode).trim(), dbUser.totp_secret)) {
+      return { ok: false, status: 401, error: 'Current 6-digit TOTP authenticator code is required' };
+    }
+  }
+  return { ok: true };
+}
+
 // ======================== TOTP ROUTING ========================
 
-// Generate TOTP secret & QR code
-router.post('/totp/setup', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+// Generate pending TOTP secret & QR code (requires password + current TOTP if already enabled; never overwrites active secret)
+router.post('/totp/setup', authenticateToken, mfaVerifyLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const user = req.user!;
-    const secret = authenticator.generateSecret();
-    const otpauth = authenticator.keyuri(user.username, 'WebNook', secret);
+    const userReq = req.user!;
+    const { password, totp_code } = req.body || {};
 
+    if (!password || !String(password)) {
+      return res.status(400).json({ error: 'Current password is required to configure TOTP 2FA' });
+    }
+
+    const dbUser = await queryOne<any>(
+      'SELECT password_hash, is_totp_enabled, totp_secret FROM users WHERE id = ?',
+      [userReq.id]
+    );
+    if (!dbUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    const passwordMatches = await bcrypt.compare(String(password), dbUser.password_hash);
+    if (!passwordMatches) {
+      return res.status(401).json({ error: 'Invalid current password' });
+    }
+
+    if (dbUser.is_totp_enabled && dbUser.totp_secret) {
+      if (!totp_code || !authenticator.check(String(totp_code), dbUser.totp_secret)) {
+        return res.status(401).json({ error: 'Current 2FA TOTP code is required to reconfigure your authenticator' });
+      }
+    }
+
+    const secret = authenticator.generateSecret();
+    const otpauth = authenticator.keyuri(userReq.username, 'WebNook', secret);
     const qrDataUrl = await QRCode.toDataURL(otpauth);
 
-    await execute('UPDATE users SET totp_secret = ? WHERE id = ?', [secret, user.id]);
+    await execute('UPDATE users SET totp_pending_secret = ? WHERE id = ?', [secret, userReq.id]);
 
     return res.json({ secret, qrDataUrl });
   } catch (err) {
@@ -99,67 +172,67 @@ router.post('/totp/setup', authenticateToken, async (req: AuthenticatedRequest, 
   }
 });
 
-// Verify & Enable TOTP
+// Verify & Promote pending TOTP secret to active
 router.post('/totp/verify', authenticateToken, mfaVerifyLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { token } = req.body;
-    const user = await queryOne<any>('SELECT totp_secret FROM users WHERE id = ?', [req.user!.id]);
+    const user = await queryOne<any>(
+      'SELECT totp_pending_secret, totp_secret, is_totp_enabled FROM users WHERE id = ?',
+      [req.user!.id]
+    );
 
-    if (!user || !user.totp_secret) {
+    const candidateSecret = user?.totp_pending_secret || (!user?.is_totp_enabled ? user?.totp_secret : null);
+    if (!candidateSecret) {
       return res.status(400).json({ error: 'TOTP setup not initialized' });
     }
 
-    const isValid = authenticator.check(String(token || ''), user.totp_secret);
+    const isValid = authenticator.check(String(token || ''), candidateSecret);
     if (!isValid) {
       return res.status(400).json({ error: 'Invalid verification token' });
     }
 
-    await execute('UPDATE users SET is_totp_enabled = 1 WHERE id = ?', [req.user!.id]);
+    await execute(
+      'UPDATE users SET totp_secret = ?, totp_pending_secret = NULL, is_totp_enabled = 1 WHERE id = ?',
+      [candidateSecret, req.user!.id]
+    );
 
     return res.json({ message: 'TOTP 2FA enabled successfully' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to verify TOTP' });
   }
 });
 
-// Disable TOTP (requires current password or active TOTP code)
+// Disable TOTP (requires BOTH valid current password AND active TOTP code when enabled)
 router.post('/totp/disable', authenticateToken, mfaVerifyLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { password, totp_code } = req.body;
-    if (!password && !totp_code) {
-      return res.status(400).json({ error: 'Current password or valid TOTP code is required to disable 2FA' });
+    const { password, totp_code } = req.body || {};
+    const authCheck = await verifyPasswordAndActiveTotp(req.user!.id, password, totp_code);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
     }
 
-    const user = await queryOne<any>('SELECT password_hash, totp_secret, is_totp_enabled FROM users WHERE id = ?', [req.user!.id]);
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    let verified = false;
-    if (password) {
-      verified = await bcrypt.compare(String(password), user.password_hash);
-    }
-    if (!verified && totp_code && user.is_totp_enabled && user.totp_secret) {
-      verified = authenticator.check(String(totp_code), user.totp_secret);
-    }
-
-    if (!verified) {
-      return res.status(401).json({ error: 'Invalid password or 2FA verification code' });
-    }
-
-    await execute('UPDATE users SET is_totp_enabled = 0, totp_secret = NULL WHERE id = ?', [req.user!.id]);
+    await execute(
+      'UPDATE users SET is_totp_enabled = 0, totp_secret = NULL, totp_pending_secret = NULL WHERE id = ?',
+      [req.user!.id]
+    );
     return res.json({ message: 'TOTP 2FA disabled successfully' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to disable TOTP' });
   }
 });
 
 // ======================== WEBAUTHN / PASSKEY ROUTING ========================
 
-// Generate Passkey Registration Options
-router.post('/passkey/register-options', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+// Generate Passkey Registration Options (requires password + active TOTP re-auth)
+router.post('/passkey/register-options', authenticateToken, mfaVerifyLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const user = req.user!;
+    const { password, totp_code } = req.body || {};
+    const authCheck = await verifyPasswordAndActiveTotp(user.id, password, totp_code);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+
     const userPasskeys = await query<any>('SELECT id, transports FROM passkey_credentials WHERE user_id = ?', [user.id]);
     const rpID = await getRpId(req);
 
@@ -171,7 +244,7 @@ router.post('/passkey/register-options', authenticateToken, async (req: Authenti
       userDisplayName: user.username,
       attestationType: 'none',
       excludeCredentials: userPasskeys.map(pk => ({
-        id: pk.id,
+        id: Buffer.from(pk.id, 'base64url'),
         type: 'public-key' as const,
         transports: pk.transports ? JSON.parse(pk.transports) : undefined
       })),
@@ -248,7 +321,7 @@ router.post('/passkey/login-options', mfaVerifyLimiter, async (req: Authenticate
 
     if (username) {
       const cleanInput = String(username).trim().toLowerCase();
-      const user = await queryOne<any>('SELECT id, is_disabled FROM users WHERE username = ? OR email = ?', [cleanInput, cleanInput]);
+      const user = await queryOne<any>("SELECT id, is_disabled FROM users WHERE (username = ? OR email = ?) AND role != 'system'", [cleanInput, cleanInput]);
       if (user && !user.is_disabled) {
         userPasskeys = await query('SELECT id, transports FROM passkey_credentials WHERE user_id = ?', [user.id]);
       }
@@ -257,7 +330,7 @@ router.post('/passkey/login-options', mfaVerifyLimiter, async (req: Authenticate
     const options = await generateAuthenticationOptions({
       rpID: await getRpId(req),
       allowCredentials: userPasskeys.map(pk => ({
-        id: pk.id,
+        id: Buffer.from(pk.id, 'base64url'),
         type: 'public-key' as const,
         transports: pk.transports ? JSON.parse(pk.transports) : undefined
       })),
@@ -268,7 +341,7 @@ router.post('/passkey/login-options', mfaVerifyLimiter, async (req: Authenticate
     setChallenge(tempSessionId, options.challenge);
 
     return res.json({ options, session_id: tempSessionId });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to generate passkey authentication options' });
   }
 });
@@ -289,7 +362,7 @@ router.post('/passkey/login-verify', mfaVerifyLimiter, async (req: Authenticated
     }
 
     const user = await queryOne<any>('SELECT * FROM users WHERE id = ?', [passkey.user_id]);
-    if (!user) {
+    if (!user || user.role === 'system') {
       return res.status(400).json({ error: 'Associated user account not found' });
     }
 
@@ -308,7 +381,7 @@ router.post('/passkey/login-verify', mfaVerifyLimiter, async (req: Authenticated
       expectedRPID: rpID,
       requireUserVerification: false,
       authenticator: {
-        credentialID: passkey.id,
+        credentialID: Buffer.from(passkey.id, 'base64url'),
         credentialPublicKey: Buffer.from(passkey.public_key, 'base64'),
         counter: passkey.counter,
         transports: passkey.transports ? JSON.parse(passkey.transports) : undefined
@@ -326,23 +399,16 @@ router.post('/passkey/login-verify', mfaVerifyLimiter, async (req: Authenticated
       const acceptedVersion = (user.terms_accepted_version || '').trim();
       const requiresTermsAcceptance = acceptedVersion !== currentLegalVersion;
 
-      const token = jwt.sign(
-        { id: user.id, username: user.username, email: user.email, role: user.role },
-        JWT_SECRET,
-        { expiresIn: '7d' }
-      );
-
-      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').split(',')[0].trim().toLowerCase();
-      res.cookie('token', token, {
-        maxAge: 7 * 86400 * 1000,
-        sameSite: 'lax',
-        path: '/',
-        secure: req.secure || proto === 'https'
+      await issueSessionCookie(req, res, {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+        token_version: user.token_version || 1
       });
 
       return res.json({
         verified: true,
-        token,
         user: {
           id: user.id,
           username: user.username,
@@ -376,17 +442,23 @@ router.get('/passkeys', authenticateToken, async (req: AuthenticatedRequest, res
   try {
     const passkeys = await query('SELECT id, created_at FROM passkey_credentials WHERE user_id = ?', [req.user!.id]);
     return res.json({ passkeys });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to fetch passkeys' });
   }
 });
 
-// Delete passkey
-router.delete('/passkeys/:id', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+// Delete passkey (requires password + active TOTP re-auth)
+router.delete('/passkeys/:id', authenticateToken, mfaVerifyLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const { password, totp_code } = req.body || {};
+    const authCheck = await verifyPasswordAndActiveTotp(req.user!.id, password, totp_code);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+
     await execute('DELETE FROM passkey_credentials WHERE id = ? AND user_id = ?', [req.params.id, req.user!.id]);
     return res.json({ message: 'Passkey removed successfully' });
-  } catch (err) {
+  } catch {
     return res.status(500).json({ error: 'Failed to remove passkey' });
   }
 });

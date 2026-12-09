@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useBranding } from '../context/BrandingContext';
 import { TopFriendsGrid } from '../components/nook/TopFriendsGrid';
 import { MusicWidget } from '../components/widgets/MusicWidget';
 import { MoviesWidget } from '../components/widgets/MoviesWidget';
@@ -19,9 +20,20 @@ import { getThemeById } from '../themes/registry';
 import { sanitizeCss, sanitizeHtml } from '../utils/sanitize';
 import { buildNookRootProps, parseNookStyleOverrides } from '../utils/nookStyle';
 
+function safeJsonParse<T>(raw: any, fallback: T): T {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  if (typeof raw !== 'string') return raw as T;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export const NookViewPage: React.FC = () => {
   const { username } = useParams<{ username?: string }>();
-  const { user, token } = useAuth();
+  const { user } = useAuth();
+  const { appName } = useBranding();
   const { showToast } = useToast();
 
   const targetUsername = username || user?.username || 'admin';
@@ -35,29 +47,15 @@ export const NookViewPage: React.FC = () => {
     statusText: '🌐 Dialing ISP (28.8 Kbps)...'
   });
 
-  const [appName, setAppName] = useState('WebNook');
-
-  useEffect(() => {
-    fetch('/api/branding/public')
-      .then(res => res.json())
-      .then(data => {
-        if (data.app_name) setAppName(data.app_name);
-      })
-      .catch(() => {});
-  }, []);
-
   const fetchProfile = () => {
     setIsLoading(true);
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
-    fetch(`/api/nook/profile/${targetUsername}?_t=${Date.now()}`, { headers, cache: 'no-store' })
+    fetch(`/api/nook/profile/${encodeURIComponent(targetUsername)}?_t=${Date.now()}`, {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    })
       .then(res => res.json())
       .then(data => {
         setProfileData(data);
-        if (data?.owner) {
-          document.title = `${data.owner.display_name || data.owner.username}'s Nook | ${appName}`;
-        }
         setIsLoading(false);
       })
       .catch(err => {
@@ -68,7 +66,13 @@ export const NookViewPage: React.FC = () => {
 
   useEffect(() => {
     fetchProfile();
-  }, [targetUsername, token, appName]);
+  }, [targetUsername, user?.id]);
+
+  useEffect(() => {
+    if (profileData?.owner) {
+      document.title = `${profileData.owner.display_name || profileData.owner.username}'s Nook | ${appName}`;
+    }
+  }, [profileData?.owner, appName]);
 
   const isWin9xTheme = profileData?.nookSettings?.theme === 'win98' || profileData?.nookSettings?.theme === 'win9x';
 
@@ -147,7 +151,7 @@ export const NookViewPage: React.FC = () => {
   };
 
   const handleSendFriendRequest = async () => {
-    if (!token) {
+    if (!user) {
       showToast('Please log in to send a friend request.', 'error');
       return;
     }
@@ -155,7 +159,8 @@ export const NookViewPage: React.FC = () => {
     try {
       const res = await fetch('/api/friends/request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ username: targetUsername })
       });
       const data = await res.json();
@@ -190,7 +195,7 @@ export const NookViewPage: React.FC = () => {
   }
 
   const themeClass = `theme-${profileData.nookSettings?.theme || 'glassmorphism'}`;
-  const isOwner = user && user.username === targetUsername;
+  const isOwner = Boolean(user && user.username && user.username.toLowerCase() === targetUsername.toLowerCase());
 
   // Render Disabled Account Nook view if account is disabled by admins
   if (profileData.is_disabled) {
@@ -319,27 +324,13 @@ export const NookViewPage: React.FC = () => {
   const { owner, nookSettings, stickers, topFriends } = profileData;
 
   // Parse card visibility toggles
-  let cardVis: Record<string, boolean> = { bio: true, music: true, friends: true, guestbook: true, steam: true };
-  if (nookSettings?.card_visibility_json) {
-    try {
-      const parsed = typeof nookSettings.card_visibility_json === 'string'
-        ? JSON.parse(nookSettings.card_visibility_json)
-        : nookSettings.card_visibility_json;
-      cardVis = { ...cardVis, ...parsed };
-    } catch (e) {}
-  }
+  const parsedVis = safeJsonParse<Record<string, boolean>>(nookSettings?.card_visibility_json, {});
+  const cardVis: Record<string, boolean> = { bio: true, music: true, friends: true, guestbook: true, steam: true, ...parsedVis };
 
   // Parse custom colors & style pop overrides
   const styleOverrides = parseNookStyleOverrides(nookSettings?.card_colors_json);
 
-  let cardTitles: Record<string, string> = {};
-  if (nookSettings?.card_titles_json) {
-    try {
-      cardTitles = typeof nookSettings.card_titles_json === 'string'
-        ? JSON.parse(nookSettings.card_titles_json)
-        : nookSettings.card_titles_json;
-    } catch (e) {}
-  }
+  const cardTitles = safeJsonParse<Record<string, string>>(nookSettings?.card_titles_json, {});
 
   const rootProps = buildNookRootProps({
     theme: nookSettings?.theme || 'glassmorphism',
@@ -349,29 +340,30 @@ export const NookViewPage: React.FC = () => {
     overrides: styleOverrides
   });
 
-  const animationsEnabled = nookSettings?.theme_animations_enabled !== 0;
+  const animationsEnabled = nookSettings?.theme_animations_enabled !== 0 && nookSettings?.theme_animations_enabled !== false;
+  const soundsEnabled = nookSettings?.theme_sounds_enabled !== 0 && nookSettings?.theme_sounds_enabled !== false;
 
   let parsedMusicTracks: any[] = [];
   let autoNextPlay = true;
   let loopPlaylist = false;
 
   if (nookSettings?.music_tracks_json) {
-    try {
-      const rawMusicData = typeof nookSettings.music_tracks_json === 'string'
-        ? JSON.parse(nookSettings.music_tracks_json)
-        : nookSettings.music_tracks_json;
-      if (Array.isArray(rawMusicData)) {
-        parsedMusicTracks = rawMusicData;
-      } else if (rawMusicData && typeof rawMusicData === 'object') {
-        parsedMusicTracks = rawMusicData.tracks || [];
-        if (rawMusicData.autoNextPlay !== undefined) autoNextPlay = !!rawMusicData.autoNextPlay;
-        if (rawMusicData.loopPlaylist !== undefined) loopPlaylist = !!rawMusicData.loopPlaylist;
-      }
-    } catch (e) {}
+    const rawMusicData = safeJsonParse<any>(nookSettings.music_tracks_json, []);
+    if (Array.isArray(rawMusicData)) {
+      parsedMusicTracks = rawMusicData;
+    } else if (rawMusicData && typeof rawMusicData === 'object') {
+      parsedMusicTracks = Array.isArray(rawMusicData.tracks) ? rawMusicData.tracks : [];
+      if (rawMusicData.autoNextPlay !== undefined) autoNextPlay = !!rawMusicData.autoNextPlay;
+      if (rawMusicData.loopPlaylist !== undefined) loopPlaylist = !!rawMusicData.loopPlaylist;
+    }
   }
 
   return (
-    <div className={rootProps.className} style={rootProps.style} onClick={handleGlobalClick}>
+    <div
+      className={`${rootProps.className ? `${rootProps.className} ` : ''}nook-user-scope`}
+      style={{ ...rootProps.style, isolation: 'isolate' }}
+      onClick={handleGlobalClick}
+    >
       {/* Retro Win9X Dial-Up Connection Bar */}
       {isWin9xTheme && (
         <div style={{
@@ -401,7 +393,7 @@ export const NookViewPage: React.FC = () => {
       )}
 
       {/* Theme Animated Micro-Overlays */}
-      {animationsEnabled && <ThemeAnimationOverlay theme={nookSettings?.theme} />}
+      {animationsEnabled && <ThemeAnimationOverlay theme={nookSettings?.theme} soundsEnabled={soundsEnabled} />}
 
       <div ref={nookContainerRef} className="nook-container" style={{ position: 'relative', zIndex: 10, isolation: 'isolate' }}>
         {/* Layer 1: Behind Cards Sticker Overlay anchored to .nook-container */}
@@ -492,21 +484,13 @@ export const NookViewPage: React.FC = () => {
             { id: 'c_guestbook', type: 'guestbook', title: 'Guestbook Notes', enabled: true }
           ];
 
-          let cardLayout: any[] = DEFAULT_LAYOUT;
-          if (nookSettings?.card_layout_json) {
-            try {
-              const parsed = typeof nookSettings.card_layout_json === 'string'
-                ? JSON.parse(nookSettings.card_layout_json)
-                : nookSettings.card_layout_json;
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                cardLayout = parsed;
-              }
-            } catch (e) {}
-          }
+          const parsedLayout = safeJsonParse<any[]>(nookSettings?.card_layout_json, []);
+          const cardLayout: any[] = Array.isArray(parsedLayout) && parsedLayout.length > 0 ? parsedLayout : DEFAULT_LAYOUT;
 
-          const activeCards = cardLayout.filter(c => c.enabled !== false);
+          const activeCards = cardLayout.filter(c => c.enabled !== false && cardVis[c.type] !== false);
           const gridCards = activeCards.filter(c => c.type !== 'guestbook');
-          const guestbookCards = activeCards.filter(c => c.type === 'guestbook');
+          const guestbookCard = cardLayout.find(c => c.type === 'guestbook');
+          const showGuestbook = cardVis.guestbook !== false && (!guestbookCard || guestbookCard.enabled !== false);
 
           const leftCards = gridCards.filter((_, idx) => idx % 2 === 0);
           const rightCards = gridCards.filter((_, idx) => idx % 2 !== 0);
@@ -556,7 +540,7 @@ export const NookViewPage: React.FC = () => {
                   <MoviesWidget
                     key={c.id}
                     title={resolveTitle(c, 'Movies & TV Favorites')}
-                    movies={c.favorite_movies || (nookSettings?.favorite_movies_json ? (typeof nookSettings.favorite_movies_json === 'string' ? JSON.parse(nookSettings.favorite_movies_json) : nookSettings.favorite_movies_json) : [])}
+                    movies={c.favorite_movies || safeJsonParse<any[]>(nookSettings?.favorite_movies_json, [])}
                   />
                 );
 
@@ -565,7 +549,7 @@ export const NookViewPage: React.FC = () => {
                   <HobbiesWidget
                     key={c.id}
                     title={resolveTitle(c, 'Hobbies & Passions')}
-                    hobbies={c.hobbies || (nookSettings?.hobbies_json ? (typeof nookSettings.hobbies_json === 'string' ? JSON.parse(nookSettings.hobbies_json) : nookSettings.hobbies_json) : [])}
+                    hobbies={c.hobbies || safeJsonParse<any[]>(nookSettings?.hobbies_json, [])}
                     isOwner={user?.id === owner.id}
                   />
                 );
@@ -585,7 +569,7 @@ export const NookViewPage: React.FC = () => {
                   <BooksWidget
                     key={c.id}
                     title={resolveTitle(c, 'Reading Nook & Favorite Books')}
-                    books={c.favorite_books || (nookSettings?.favorite_books_json ? (typeof nookSettings.favorite_books_json === 'string' ? JSON.parse(nookSettings.favorite_books_json) : nookSettings.favorite_books_json) : [])}
+                    books={c.favorite_books || safeJsonParse<any[]>(nookSettings?.favorite_books_json, [])}
                     storygraphUsername={nookSettings?.storygraph_username}
                   />
                 );
@@ -597,7 +581,7 @@ export const NookViewPage: React.FC = () => {
                     title={resolveTitle(c, 'Steam Showcase')}
                     steamId64={c.steam_id64 || nookSettings.steam_id64}
                     displayMode={c.steam_display_mode || nookSettings.steam_display_mode || 'both'}
-                    excludedGames={c.steam_excluded_games || (nookSettings?.steam_excluded_games_json ? (typeof nookSettings.steam_excluded_games_json === 'string' ? JSON.parse(nookSettings.steam_excluded_games_json) : nookSettings.steam_excluded_games_json) : [])}
+                    excludedGames={c.steam_excluded_games || safeJsonParse<any[]>(nookSettings?.steam_excluded_games_json, [])}
                   />
                 ) : null;
 
@@ -686,14 +670,17 @@ export const NookViewPage: React.FC = () => {
                 </>
               )}
 
-              {/* Always Render Guestbook Notes Section at the Bottom */}
-              <div data-sticker-anchor="guestbook" className="nook-full-col" style={{ gridColumn: '1 / -1', marginTop: '0.5rem', position: 'relative' }}>
-                <GuestbookWidget
-                  nookUsername={owner.username}
-                  nookTheme={nookSettings?.theme}
-                  themeSoundsEnabled={nookSettings?.theme_sounds_enabled !== 0 && nookSettings?.theme_sounds_enabled !== false}
-                />
-              </div>
+              {/* Render Guestbook Notes Section at the Bottom when visible */}
+              {showGuestbook && (
+                <div data-sticker-anchor="guestbook" className="nook-full-col" style={{ gridColumn: '1 / -1', marginTop: '0.5rem', position: 'relative' }}>
+                  <GuestbookWidget
+                    title={resolveTitle(guestbookCard || { type: 'guestbook', title: '' }, 'Guestbook & Comments')}
+                    nookUsername={owner.username}
+                    nookTheme={nookSettings?.theme}
+                    themeSoundsEnabled={soundsEnabled}
+                  />
+                </div>
+              )}
             </div>
           );
         })()}

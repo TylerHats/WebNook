@@ -4,12 +4,14 @@ import path from 'path';
 import fs from 'fs';
 import https from 'https';
 import http from 'http';
-import jwt from 'jsonwebtoken';
 import { runMigrations } from './db/migrations';
-import { queryOne, execute } from './db/connection';
-import { JWT_SECRET } from './middleware/authMiddleware';
+import { dataDir, execute, isRestoreInProgress, queryOne, uploadsDir } from './db/connection';
+import { authenticateToken, AuthenticatedRequest, resolveOptionalAuthUser } from './middleware/authMiddleware';
 import { parseCookies, safePathInside } from './utils/security';
+import { InvalidMediaError } from './services/mediaService';
 import { initBackupScheduler } from './services/backupScheduler';
+import { getCachedSettingsSync, getCachedSiteOrigin, loadSettingsCache } from './services/settingsCache';
+import { registerSseClient } from './services/realtimeService';
 
 import authRoutes from './routes/authRoutes';
 import mfaRoutes from './routes/mfaRoutes';
@@ -23,6 +25,9 @@ import friendRoutes from './routes/friendRoutes';
 import messageRoutes from './routes/messageRoutes';
 import themeRoutes from './routes/themeRoutes';
 import legalRoutes from './routes/legalRoutes';
+import bulletinRoutes from './routes/bulletinRoutes';
+import activityRoutes from './routes/activityRoutes';
+import mediaRoutes from './routes/mediaRoutes';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -30,58 +35,92 @@ const PORT = process.env.PORT || 4000;
 // Enable reverse proxy SSL termination & protocol detection
 app.set('trust proxy', 1);
 
-// Origin-aware CORS middleware (same-origin, configured ORIGIN/site_url, and local dev)
-app.use(async (req, res, next) => {
-  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-  const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
-  const sameOrigin = reqHost ? `${reqProto}://${reqHost}` : '';
-
-  let configuredSiteOrigin = '';
+function getEnvOrigin(): string {
+  if (!process.env.ORIGIN) return '';
   try {
-    const row = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "site_url"');
-    if (row?.value) {
-      configuredSiteOrigin = new URL(row.value).origin;
-    }
-  } catch {}
+    return new URL(process.env.ORIGIN).origin;
+  } catch {
+    return '';
+  }
+}
 
-  let envOrigin = '';
-  if (process.env.ORIGIN) {
+function isOriginAllowedForRequest(origin: string, req: express.Request): boolean {
+  const reqHost = String(req.get('host') || req.headers.host || '').split(',')[0].trim();
+  const reqProto = String(req.protocol || 'http').toLowerCase() === 'https' ? 'https' : 'http';
+  let sameOrigin = '';
+  if (reqHost) {
     try {
-      envOrigin = new URL(process.env.ORIGIN).origin;
-    } catch {}
+      sameOrigin = new URL(`${reqProto}://${reqHost}`).origin;
+    } catch {
+      sameOrigin = '';
+    }
+  }
+  const configuredSiteOrigin = getCachedSiteOrigin();
+  const envOrigin = getEnvOrigin();
+
+  let normalizedOrigin = '';
+  try {
+    normalizedOrigin = new URL(origin).origin;
+  } catch {
+    return false;
   }
 
-  return cors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      let originHost = '';
-      try {
-        originHost = new URL(origin).host;
-      } catch {}
-      if (
-        origin === sameOrigin ||
-        (reqHost && originHost && originHost === reqHost) ||
-        (configuredSiteOrigin && origin === configuredSiteOrigin) ||
-        (envOrigin && origin === envOrigin) ||
-        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
-      ) {
-        return callback(null, true);
-      }
-      return callback(null, false);
-    },
-    credentials: true
-  })(req, res, next);
-});
+  const isLocalDevAllowed =
+    (process.env.NODE_ENV !== 'production' || /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(reqHost)) &&
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin);
+
+  return (
+    (Boolean(sameOrigin) && normalizedOrigin === sameOrigin) ||
+    (Boolean(configuredSiteOrigin) && normalizedOrigin === configuredSiteOrigin) ||
+    (Boolean(envOrigin) && normalizedOrigin === envOrigin) ||
+    isLocalDevAllowed
+  );
+}
+
+// In-memory cached Origin-aware CORS middleware (zero per-request DB queries)
+app.use(
+  cors(((req: express.Request, callback: (err: Error | null, options?: cors.CorsOptions) => void) => {
+    callback(null, {
+      origin: (origin, originCb) => {
+        if (!origin) return originCb(null, true);
+        if (isOriginAllowedForRequest(origin, req)) {
+          return originCb(null, true);
+        }
+        return originCb(null, false);
+      },
+      credentials: true
+    });
+  }) as any)
+);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Global Security Headers & Route-Appropriate Cache Policies
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob: https:",
+  "frame-src https://open.spotify.com https://embed.music.apple.com",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'"
+].join('; ');
+
+// Global Security Headers, App CSP, & Route-Appropriate Cache Policies
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+
+  if (!req.path.startsWith('/uploads')) {
+    res.setHeader('Content-Security-Policy', APP_CSP);
+  }
 
   if (req.path.startsWith('/api')) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
@@ -90,6 +129,49 @@ app.use((req, res, next) => {
     res.setHeader('Surrogate-Control', 'no-store');
   }
   next();
+});
+
+// Return 503 during live database restore swaps to avoid contention
+app.use('/api', (req, res, next) => {
+  if (isRestoreInProgress() && req.path !== '/health') {
+    return res.status(503).json({ error: 'Database restore in progress. Please retry in a moment.' });
+  }
+  return next();
+});
+
+// Origin / Referer CSRF enforcement for state-changing API requests (supports HttpOnly SameSite=Lax cookies)
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+app.use('/api', (req, res, next) => {
+  if (!STATE_CHANGING_METHODS.has(req.method)) return next();
+
+  const originHeader = req.headers.origin ? String(req.headers.origin) : '';
+  if (originHeader) {
+    if (!isOriginAllowedForRequest(originHeader, req)) {
+      return res.status(403).json({ error: 'Cross-site request blocked by origin policy' });
+    }
+    return next();
+  }
+
+  const refererHeader = req.headers.referer ? String(req.headers.referer) : '';
+  if (refererHeader) {
+    try {
+      const refOrigin = new URL(refererHeader).origin;
+      if (!isOriginAllowedForRequest(refOrigin, req)) {
+        return res.status(403).json({ error: 'Cross-site request blocked by referer policy' });
+      }
+      return next();
+    } catch {
+      return res.status(403).json({ error: 'Invalid request referer header' });
+    }
+  }
+
+  const cookies = parseCookies(req.headers.cookie);
+  const authHeader = String(req.headers.authorization || '');
+  if (cookies.token && !authHeader.startsWith('Bearer ')) {
+    return res.status(403).json({ error: 'Cross-site request blocked: Origin or Referer header required' });
+  }
+
+  return next();
 });
 
 const AUDIO_CONTENT_TYPES: Record<string, string> = {
@@ -103,105 +185,111 @@ const AUDIO_CONTENT_TYPES: Record<string, string> = {
 };
 
 // Static Asset Directories
-const uploadsDir = path.join(__dirname, '../uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-// Privacy-Aware Media Handler for User Uploads (/uploads/:filename)
+// Indexed, Fail-Closed Privacy-Aware Media Handler (/uploads/:filename)
 app.get('/uploads/:filename', async (req, res) => {
   try {
     const rawFilename = path.basename(req.params.filename || '').split('?')[0];
     const filePath = safePathInside(uploadsDir, rawFilename);
-
-    if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    if (!rawFilename || !filePath) {
       return res.status(404).send('File not found');
     }
 
-    const cookies = parseCookies(req.headers.cookie);
-    const authHeader = req.headers.authorization;
-    const token = (authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined) || cookies.token;
-    let requestingUser: any = null;
+    const requestingUser = await resolveOptionalAuthUser(req);
 
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, JWT_SECRET) as any;
-        const user = await queryOne<any>('SELECT id, username, role, is_disabled FROM users WHERE id = ?', [decoded.id]);
-        if (user && !user.is_disabled) {
-          requestingUser = user;
-        }
-      } catch {}
-    }
+    // Indexed lookup against uploads table joined with user & nook settings (runs BEFORE existsSync to prevent existence oracle)
+    const uploadRow = await queryOne<{
+      id: number;
+      filename: string;
+      user_id: number;
+      kind: string;
+      conversation_id: number | null;
+      is_disabled: number;
+      visibility_nook: string;
+    }>(
+      `SELECT up.id, up.filename, up.user_id, up.kind, up.conversation_id,
+              u.is_disabled, COALESCE(n.visibility_nook, 'private') as visibility_nook
+       FROM uploads up
+       JOIN users u ON u.id = up.user_id
+       LEFT JOIN nooks n ON n.user_id = up.user_id
+       WHERE up.filename = ?`,
+      [rawFilename]
+    );
 
-    // 1. Group Chat Icon Handling (/uploads/group_*)
-    if (rawFilename.startsWith('group_')) {
+    let isPrivateUpload = false;
+
+    // Fail closed: unindexed/unregistered disk files are only accessible to admins
+    if (!uploadRow) {
+      isPrivateUpload = true;
+      if (!requestingUser || requestingUser.role !== 'admin') {
+        return res.status(403).send('Access denied: Media file is not authorized');
+      }
+    } else if (uploadRow.kind === 'group_avatar' || rawFilename.startsWith('group_')) {
+      isPrivateUpload = true;
       if (!requestingUser) {
         return res.status(403).send('Access denied: Group chat media requires authentication');
       }
-      const groupConv = await queryOne<any>(
-        `SELECT id FROM conversations WHERE type = 'group' AND avatar_url LIKE ?`,
-        [`%${rawFilename}%`]
-      );
-      if (groupConv) {
-        const member = await queryOne(
-          `SELECT id FROM conversation_members WHERE conversation_id = ? AND user_id = ?`,
-          [groupConv.id, requestingUser.id]
-        );
-        if (!member && requestingUser.role !== 'admin') {
-          return res.status(403).send('Access denied: You are not a member of this group chat');
+      if (requestingUser.role !== 'admin') {
+        let convId = uploadRow.conversation_id;
+        if (!convId) {
+          const escapedFilename = rawFilename.replace(/([\\%_])/g, '\\$1');
+          const groupConv = await queryOne<{ id: number }>(
+            `SELECT id FROM conversations WHERE type = 'group' AND avatar_url LIKE ? ESCAPE '\\'`,
+            [`%${escapedFilename}%`]
+          );
+          convId = groupConv?.id || null;
         }
+        if (convId) {
+          const member = await queryOne(
+            `SELECT id FROM conversation_members WHERE conversation_id = ? AND user_id = ?`,
+            [convId, requestingUser.id]
+          );
+          if (!member) {
+            return res.status(403).send('Access denied: You are not a member of this group chat');
+          }
+        } else if (uploadRow.user_id !== requestingUser.id) {
+          return res.status(403).send('Access denied: You do not own this group avatar');
+        }
+      }
+    } else if (uploadRow.kind === 'avatar') {
+      if (uploadRow.is_disabled && (!requestingUser || requestingUser.role !== 'admin')) {
+        return res.status(403).send('Access denied: Account is disabled');
       }
     } else {
-      // 2. Check ownership across users, nooks (audio/playlists/cards), and stickers
-      const likePattern = `%${rawFilename}%`;
-      const ownerUser = await queryOne<any>(
-        `SELECT u.id, u.username, u.role, u.avatar_url, u.avatar_original_url, u.is_disabled, n.visibility_nook
-         FROM users u
-         LEFT JOIN nooks n ON n.user_id = u.id
-         LEFT JOIN nook_stickers ns ON ns.user_id = u.id
-         WHERE u.avatar_url LIKE ?
-            OR u.banner_url LIKE ?
-            OR u.avatar_original_url LIKE ?
-            OR u.banner_original_url LIKE ?
-            OR n.bg_music_url LIKE ?
-            OR n.music_tracks_json LIKE ?
-            OR n.card_layout_json LIKE ?
-            OR ns.sticker_url LIKE ?
-         LIMIT 1`,
-        [likePattern, likePattern, likePattern, likePattern, likePattern, likePattern, likePattern, likePattern]
-      );
+      if (uploadRow.is_disabled && (!requestingUser || requestingUser.role !== 'admin')) {
+        return res.status(403).send('Access denied: Account is disabled');
+      }
 
-      // Profile Avatars (avatar_*) remain publicly viewable across directory/auth views
-      const isAvatar = rawFilename.startsWith('avatar_') ||
-        (ownerUser && (ownerUser.avatar_url?.includes(rawFilename) || ownerUser.avatar_original_url?.includes(rawFilename)));
-
-      if (!isAvatar && ownerUser) {
-        if (ownerUser.is_disabled && (!requestingUser || requestingUser.role !== 'admin')) {
-          return res.status(403).send('Access denied: Account is disabled');
+      if (uploadRow.visibility_nook !== 'public') {
+        isPrivateUpload = true;
+        if (!requestingUser) {
+          return res.status(403).send('Access denied: This file belongs to a private Nook');
         }
 
-        if (ownerUser.visibility_nook === 'private' || ownerUser.visibility_nook === 'friends') {
-          if (!requestingUser) {
-            return res.status(403).send('Access denied: This file belongs to a private Nook');
-          }
+        const isOwner = requestingUser.id === uploadRow.user_id;
+        const isAdmin = requestingUser.role === 'admin';
 
-          const isOwner = requestingUser.id === ownerUser.id;
-          const isAdmin = requestingUser.role === 'admin';
-
-          if (!isOwner && !isAdmin) {
-            const friendRow = await queryOne(
-              `SELECT id FROM friends 
-               WHERE status IN ('accepted', 'pending') 
+        if (!isOwner && !isAdmin) {
+          // STRICTLY accepted friends only — pending friend requests NEVER grant media access
+          const friendRow = await queryOne(
+            `SELECT id FROM friends
+             WHERE status = 'accepted'
                AND ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))`,
-              [requestingUser.id, ownerUser.id, ownerUser.id, requestingUser.id]
-            );
+            [requestingUser.id, uploadRow.user_id, uploadRow.user_id, requestingUser.id]
+          );
 
-            if (!friendRow) {
-              return res.status(403).send('Access denied: This file belongs to a private Nook');
-            }
+          if (!friendRow) {
+            return res.status(403).send('Access denied: This file belongs to a private Nook');
           }
         }
       }
+    }
+
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      return res.status(404).send('File not found');
     }
 
     // Safe headers + private cache enabling reliable HTML5 <audio> Range streaming
@@ -210,17 +298,24 @@ app.get('/uploads/:filename', async (req, res) => {
       res.setHeader('Content-Type', AUDIO_CONTENT_TYPES[ext]);
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self'; img-src 'self'; sandbox");
-    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; media-src 'self'; img-src 'self'; style-src 'none'; script-src 'none'; object-src 'none'; frame-ancestors 'self'"
+    );
+    if (isPrivateUpload) {
+      res.setHeader('Cache-Control', 'private, no-cache');
+      res.setHeader('Vary', 'Cookie');
+    } else {
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+    }
 
     return res.sendFile(filePath);
-  } catch (err) {
+  } catch {
     return res.status(500).send('Error serving media file');
   }
 });
 
 // Whitelabel Branding Directory (Check persistent user data dir first, fallback to shipped default)
-const dataDir = process.env.DATA_DIR || path.join(__dirname, '../data');
 const customBrandingDir = path.join(dataDir, 'branding');
 const defaultBrandingDir = path.join(__dirname, '../branding');
 
@@ -245,6 +340,12 @@ app.use('/branding', (req, res, next) => {
   next();
 });
 
+// Real-Time Server-Sent Events Stream (replaces aggressive polling)
+app.get('/api/events', authenticateToken as any, (req: AuthenticatedRequest, res: express.Response) => {
+  const expiresAtMs = req.user?.session_expires_at ? new Date(req.user.session_expires_at).getTime() : 0;
+  registerSseClient(req.user!.id, req.user!.jti, Number.isFinite(expiresAtMs) ? expiresAtMs : 0, res);
+});
+
 // API Routes
 app.use('/api/setup', setupRoutes);
 app.use('/api/auth', authRoutes);
@@ -258,30 +359,50 @@ app.use('/api/friends', friendRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/themes', themeRoutes);
 app.use('/api/legal', legalRoutes);
+app.use('/api/bulletins', bulletinRoutes);
+app.use('/api/activity', activityRoutes);
+app.use('/api/media', mediaRoutes);
 
-// Public Branding Configuration Endpoint
+// Public Branding & Feature Flags Configuration Endpoint (uses in-memory settings cache)
 app.get('/api/branding/public', async (req, res) => {
   try {
-    const appNameRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "app_name"');
-    const logoUrlRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "logo_url"');
-
+    let cached = getCachedSettingsSync();
+    if (!cached.loaded) {
+      cached = await loadSettingsCache();
+    }
     return res.json({
-      app_name: appNameRow?.value || 'WebNook',
-      logo_url: logoUrlRow?.value || '/branding/logo.png'
+      app_name: cached.app_name,
+      logo_url: cached.logo_url,
+      features: {
+        bulletins_enabled: cached.module_bulletins_enabled,
+        activity_feed_enabled: cached.module_activity_feed_enabled,
+        media_library_enabled: cached.module_media_library_enabled,
+        invite_only_registration: cached.invite_only_registration
+      }
     });
-  } catch (err) {
-    return res.json({ app_name: 'WebNook', logo_url: '/branding/logo.png' });
+  } catch {
+    return res.json({
+      app_name: 'WebNook',
+      logo_url: '/branding/logo.png',
+      features: {
+        bulletins_enabled: true,
+        activity_feed_enabled: true,
+        media_library_enabled: true,
+        invite_only_registration: false
+      }
+    });
   }
 });
 
 // Dynamic Whitelabeled Web App Manifest for Mobile PWA Installation
 app.get(['/manifest.json', '/api/manifest.json'], async (req, res) => {
   try {
-    const appNameRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "app_name"');
-    const logoUrlRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "logo_url"');
-
-    const appName = appNameRow?.value || 'WebNook';
-    const logoUrl = logoUrlRow?.value || '/branding/logo.png';
+    let cached = getCachedSettingsSync();
+    if (!cached.loaded) {
+      cached = await loadSettingsCache();
+    }
+    const appName = cached.app_name || 'WebNook';
+    const logoUrl = cached.logo_url || '/branding/logo.png';
 
     res.setHeader('Content-Type', 'application/json');
     return res.json({
@@ -307,7 +428,7 @@ app.get(['/manifest.json', '/api/manifest.json'], async (req, res) => {
       display: 'standalone',
       orientation: 'portrait'
     });
-  } catch (err) {
+  } catch {
     return res.json({
       short_name: 'WebNook',
       name: 'WebNook Social',
@@ -339,7 +460,6 @@ app.get('/api/health', (req, res) => {
 // Serve Frontend Static Files in production if built
 const frontendDist = path.join(__dirname, '../../frontend/dist');
 if (fs.existsSync(frontendDist)) {
-  // Content-hashed Vite JS/CSS bundles can safely be cached long-term
   app.use('/assets', express.static(path.join(frontendDist, 'assets'), {
     etag: true,
     lastModified: true,
@@ -375,12 +495,35 @@ if (fs.existsSync(frontendDist)) {
 // Structured JSON error handler (handles Multer upload limit & fileFilter errors cleanly)
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (!err) return next();
-  if (err.code === 'LIMIT_FILE_SIZE') {
-    return res.status(400).json({ error: 'Uploaded file exceeds the maximum allowed size limit.' });
+
+  const cleanupFile = (f?: any) => {
+    if (f?.path) {
+      try {
+        if (fs.existsSync(f.path)) fs.unlinkSync(f.path);
+      } catch {}
+    }
+  };
+  cleanupFile((req as any).file);
+  const files = (req as any).files;
+  if (Array.isArray(files)) {
+    files.forEach(cleanupFile);
+  } else if (files && typeof files === 'object') {
+    Object.values(files).flat().forEach(cleanupFile);
   }
-  if (err.name === 'MulterError' || err.message) {
+
+  if (err.code === 'LIMIT_FILE_SIZE' || err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Uploaded file or payload exceeds the maximum allowed size limit.' });
+  }
+  if (
+    err.name === 'MulterError' ||
+    err instanceof InvalidMediaError ||
+    err.type === 'entity.parse.failed' ||
+    err instanceof SyntaxError ||
+    err.status === 400
+  ) {
     return res.status(400).json({ error: err.message || 'Invalid upload request' });
   }
+  console.error('[Express Unhandled Error]', err);
   return res.status(500).json({ error: 'Internal server error' });
 });
 
@@ -389,6 +532,8 @@ async function startServer() {
   try {
     console.log('Initializing WebNook database migrations...');
     await runMigrations();
+    await loadSettingsCache();
+    await execute("DELETE FROM system_settings WHERE key = 'setup_lock'").catch(() => {});
 
     initBackupScheduler();
 
@@ -397,7 +542,7 @@ async function startServer() {
       if (fs.existsSync(rootPkgPath)) {
         const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
         if (rootPkg && rootPkg.version) {
-          await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['installed_version', `v${rootPkg.version}`]);
+          await execute('INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)', ['installed_version', `v${rootPkg.version}`]);
         }
       }
     } catch {}

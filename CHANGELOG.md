@@ -2,6 +2,41 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [3.5.0] - 2026-12-09
+
+### Security Hardening
+- **Music Embed XSS, App CSP & Cookie Sessions:** Strictly validated and normalized `spotify_track_url`, `apple_music_url`, `bg_music_url`, and `music_tracks_json` server-side and client-side (`urlValidation.ts`), enforced global `Content-Security-Policy` headers without inline `script-src`, migrated authentication from `localStorage` tokens to `HttpOnly` / `SameSite=Lax` cookies, and enforced strict `Origin` / `Referer` CSRF validation on cookie-authenticated mutations.
+- **Private Media Access Control & Upload Validation:** Replaced permissive `WHERE status IN ('accepted', 'pending')` media queries and open fallbacks with an indexed `uploads` ownership table, fail-closed access for unindexed files, magic-byte MIME verification (rejecting disguised HTML/script files), and serialized per-user quota enforcement.
+- **OOBE Race Protection & System Bot Exclusion:** Serialized OOBE initialization inside `BEGIN IMMEDIATE` database transactions (`setup_lock` stale recovery), excluded pre-seeded `system` accounts from setup `user_count` checks, and kept open registration closed until setup completes.
+- **AST-Scoped Custom CSS Sandbox & HTML Sanitization:** Replaced fragile regex CSS filtering with AST-based `css-tree` sandboxing under `.nook-user-scope` (preserving custom `--*` variables and safe `var()` fallbacks while stripping `@import`, `position: fixed`/`var()`, sibling/root combinator escapes, and unsafe `url()`), paired with `sanitize-html` (backend) and DOMPurify (frontend) + DOM clobbering `id` hardening.
+- **Server-Side Session Revocation & MFA Re-Auth:** Added `user_sessions` (`jti`) tracking, `token_version` bulk invalidation, targeted SSE client disconnection on session revocation, required **both** current password and active 6-digit TOTP code on `POST /api/mfa/totp/disable`, required password (+ TOTP if enabled) re-authentication for Passkey management and account deletion, protected the sole active administrator from self-demotion or deletion, and required authentication on `/api/integrations/*` search endpoints.
+- **Hardened Archive Restores & Non-Root Container:** Replaced shell-based `tar` handling with strict `tar.Parser` archive validation rejecting `..` path traversal, symlinks, non-regular entries, and archives missing `webnook.db`, and ran the Docker runtime container as the unprivileged `node` user (`uid 1000`).
+
+### Notable Bug Fixes
+- **Atomic Live DB Restore:** Replaced live open `webnook.db` extraction and Alpine BusyBox-incompatible `--no-same-owner` flags with `inFlightQueries` draining, staged WAL cleanup, atomic file swap with rollback recovery, and automatic active SSE stream disconnection on restore.
+- **Strict Bug Reports Channel Isolation:** Replaced name-based `includes('Bug Reports')` matching with strict `type = 'bug_reports'` semantics, `thread_owner_id` isolation across multi-depth admin/user replies, non-admin member roster hiding, welcome notice protection against non-admin reactions, and accurate `last_read_message_id` unread tracking.
+- **Channel-Aware Async Self-Updater:** Fixed the self-updater to respect the configured release channel, execute asynchronously (`202 Accepted`) with live status/log polling (`/api/admin/update/status`), and run `git reset --hard` + rebuild rollback on failure.
+- **Top Friends, Account Deletion & UI Fixes:** Isolated Top Friends slots per user (`friendRoutes.ts`), added outgoing friend request cancellation, fixed `DELETE /api/nook/account` `guestbook_entries` column references (`nook_user_id` / `author_user_id`), fixed React StrictMode email verification consumption, preserved custom palettes when committing themes, fixed Crop Modal pan/aspect mapping, and added clipboard fallback helpers.
+
+### Performance Optimizations
+- **Caching, Batching & Real-Time SSE:** Added in-memory `settingsCache` for CORS/runtime lookups, eliminated N+1 queries in `GET /api/messages/conversations`, implemented cursor pagination (`before_id`/`after_id`) across messages/bulletins/activity alongside real-time Server-Sent Events (`/api/events`), and deduplicated settings/branding fetches with `BrandingContext`.
+- **Media Optimization & Bundle Splitting:** Switched image transcoding from `-lossless 1` to lossy quality-82 WebP with an `ffmpeg` concurrency cap and 45s timeout, lazy-loaded `VisualStickerStudioModal` and deferred `DOMPurify` out of eager page preloads, and added SQLite migrations v15–v16 with 12+ performance indexes.
+
+### New Features
+- **Optional Invite-Only Registration & Invite Codes:** Admin toggle to gate signups behind single-use, usage-capped, or unlimited (`max_uses: 0`) expiring invite codes.
+- **AST CSS Sandbox & Live Validator:** Live **Validate CSS** button in Nook Customizer showing security notes alongside automatic `.nook-user-scope` isolation.
+- **Friend Bulletins & Home Activity Feed:** Enablable MySpace-style Friend Bulletins (`/bulletins`) with expiration windows and a real-time Home Activity Feed.
+- **Personal Media Library, Quotas & Orphan Cleanup:** Dedicated `/media` dashboard showing usage status (`in_use` across stickers, layouts, widgets, groups, and `custom_css`), per-user MB quotas, and admin orphan cleanup.
+
+### Upgrade Notes
+- SQLite migrations v15 and v16 apply automatically on boot.
+- **Upgrading Docker containers from v3.4.0 or earlier:** Because v3.5.0 drops root privileges and runs as `node` (`uid 1000`), run a one-time `chown` on existing volumes if files were previously owned by `root`:
+  ```bash
+  docker compose run --rm --user root webnook chown -R 1000:1000 /app/backend/data /app/backend/uploads
+  ```
+
+---
+
 ## [3.4.0] - 2026-11-23
 
 ### Fixed GitHub Issues

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, startTransition } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect, startTransition } from 'react';
 
 export interface User {
   id: number;
@@ -26,82 +26,71 @@ export interface User {
 
 interface AuthContextType {
   user: User | null;
-  token: string | null;
-  login: (token: string, user: User) => void;
-  logout: () => void;
+  isAuthenticated: boolean;
+  login: (user: User) => void;
+  logout: () => Promise<void>;
   isLoading: boolean;
   refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
-  token: null,
+  isAuthenticated: false,
   login: () => {},
-  logout: () => {},
+  logout: async () => {},
   isLoading: true,
   refreshUser: async () => {}
 });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [token, setToken] = useState<string | null>(localStorage.getItem('webnook_token'));
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const refreshUser = async () => {
-    const savedToken = localStorage.getItem('webnook_token');
-    if (!savedToken) {
-      document.cookie = "token=; path=/; max-age=0;";
-      setUser(null);
-      setIsLoading(false);
-      return;
-    }
-
-    // Automatically sync token to browser cookie for media image requests
-    document.cookie = `token=${savedToken}; path=/; max-age=604800; SameSite=Lax`;
-
+  const refreshUser = useCallback(async () => {
     try {
       const res = await fetch('/api/auth/me', {
-        headers: { Authorization: `Bearer ${savedToken}` }
+        credentials: 'same-origin',
+        cache: 'no-store'
       });
       if (res.ok) {
         const data = await res.json();
-        setUser(data.user);
+        setUser(data.user || null);
       } else {
-        localStorage.removeItem('webnook_token');
-        document.cookie = "token=; path=/; max-age=0;";
-        setToken(null);
         setUser(null);
       }
-    } catch (e) {
-      console.error('Auth refresh failed', e);
+    } catch {
+      // Network error
     } finally {
       setIsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    refreshUser();
   }, []);
 
-  const login = (newToken: string, newUser: User) => {
-    localStorage.setItem('webnook_token', newToken);
-    document.cookie = `token=${newToken}; path=/; max-age=604800; SameSite=Lax`;
-    setToken(newToken);
-    setUser(newUser);
-  };
+  useEffect(() => {
+    // Purge legacy client-stored tokens after migrating to HttpOnly session cookies
+    try {
+      localStorage.removeItem('webnook_token');
+    } catch {}
+    refreshUser();
+  }, [refreshUser]);
 
-  const logout = () => {
-    localStorage.removeItem('webnook_token');
-    document.cookie = "token=; path=/; max-age=0;";
-    fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  const login = useCallback((newUser: User) => {
+    setUser(newUser);
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin'
+      });
+    } catch {}
     startTransition(() => {
-      setToken(null);
       setUser(null);
     });
-  };
+  }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isLoading, refreshUser }}>
+    <AuthContext.Provider value={{ user, isAuthenticated: !!user, login, logout, isLoading, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

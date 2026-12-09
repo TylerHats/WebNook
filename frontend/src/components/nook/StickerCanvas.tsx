@@ -218,6 +218,9 @@ export const StickerCanvas: React.FC<StickerCanvasProps> = ({
   }, [measureLayout]);
 
   useEffect(() => {
+    if (stickers.length === 0) {
+      return;
+    }
     const rootEl = containerRef?.current || canvasRef.current;
     if (!rootEl) return;
 
@@ -228,7 +231,13 @@ export const StickerCanvas: React.FC<StickerCanvasProps> = ({
 
     const observedAnchors = new Set<Element>();
     const syncObservedAnchors = () => {
-      const current = rootEl.querySelectorAll('[data-sticker-anchor]');
+      const current = new Set(Array.from(rootEl.querySelectorAll('[data-sticker-anchor]')));
+      for (const existing of Array.from(observedAnchors)) {
+        if (!current.has(existing)) {
+          ro.unobserve(existing);
+          observedAnchors.delete(existing);
+        }
+      }
       current.forEach((el) => {
         if (!observedAnchors.has(el)) {
           ro.observe(el);
@@ -247,6 +256,7 @@ export const StickerCanvas: React.FC<StickerCanvasProps> = ({
     window.addEventListener('resize', scheduleMeasure);
     return () => {
       ro.disconnect();
+      observedAnchors.clear();
       mo.disconnect();
       window.removeEventListener('resize', scheduleMeasure);
       if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);

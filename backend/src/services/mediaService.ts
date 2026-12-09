@@ -1,106 +1,347 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { execFile } from 'child_process';
 
 const FFMPEG_PATH = process.env.FFMPEG_PATH || (fs.existsSync('/usr/bin/ffmpeg') ? '/usr/bin/ffmpeg' : 'ffmpeg');
+const MAX_CONCURRENT_FFMPEG = 3;
+let activeFfmpegJobs = 0;
+const ffmpegWaiters: Array<() => void> = [];
 
-/**
- * Converts an uploaded image to lossless WebP format, preserving transparency,
- * and deletes the original uploaded temp file. If FFmpeg fails, falls back gracefully to original format.
- */
-export function processImageUpload(inputPath: string, targetDir: string, filenamePrefix: string): Promise<string> {
-  return new Promise((resolve) => {
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+export class InvalidMediaError extends Error {
+  status = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidMediaError';
+  }
+}
+
+export interface ProcessedMediaResult {
+  filename: string;
+  sizeBytes: number;
+  mimeType: string;
+}
+
+function withFfmpegSlot<T>(fn: () => Promise<T>): Promise<T> {
+  const start = async () => {
+    activeFfmpegJobs++;
+    try {
+      return await fn();
+    } finally {
+      activeFfmpegJobs = Math.max(0, activeFfmpegJobs - 1);
+      const next = ffmpegWaiters.shift();
+      if (next) next();
     }
+  };
 
-    const ext = path.extname(inputPath) || '.webp';
-    const outputFilename = `${filenamePrefix}_${Date.now()}.webp`;
-    const outputPath = path.join(targetDir, outputFilename);
+  if (activeFfmpegJobs >= MAX_CONCURRENT_FFMPEG) {
+    return new Promise<T>((resolve, reject) => {
+      ffmpegWaiters.push(() => {
+        start().then(resolve, reject);
+      });
+    });
+  }
+  return start();
+}
 
-    // Run FFmpeg libwebp encoder with lossless 1 mode
-    execFile(
-      FFMPEG_PATH,
-      ['-i', inputPath, '-c:v', 'libwebp', '-lossless', '1', '-y', outputPath],
-      (error) => {
-        const hasValidOutput = !error && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0;
-        if (hasValidOutput) {
-          // Success: clean up input file
-          if (fs.existsSync(inputPath)) {
-            try { fs.unlinkSync(inputPath); } catch (e) {}
+function readMagicHeader(filePath: string, length = 16): Buffer | null {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(length);
+      const bytesRead = fs.readSync(fd, buf, 0, length, 0);
+      return buf.subarray(0, bytesRead);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function detectImageFormat(filePath: string): { ext: '.png' | '.jpg' | '.gif' | '.webp'; mime: string } | null {
+  const buf = readMagicHeader(filePath, 16);
+  if (!buf || buf.length < 3) return null;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { ext: '.png', mime: 'image/png' };
+  }
+
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: '.jpg', mime: 'image/jpeg' };
+  }
+
+  // GIF: GIF87a or GIF89a
+  if (buf.length >= 6) {
+    const sig6 = buf.subarray(0, 6).toString('ascii');
+    if (sig6 === 'GIF87a' || sig6 === 'GIF89a') {
+      return { ext: '.gif', mime: 'image/gif' };
+    }
+  }
+
+  // WebP: RIFF....WEBP
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { ext: '.webp', mime: 'image/webp' };
+  }
+
+  return null;
+}
+
+function detectAudioFormat(filePath: string): { ext: '.mp3' | '.wav' | '.ogg' | '.flac' | '.m4a' | '.webm' | '.aac'; mime: string } | null {
+  const buf = readMagicHeader(filePath, 16);
+  if (!buf || buf.length < 4) return null;
+
+  // MP3 ID3 tag
+  if (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+    return { ext: '.mp3', mime: 'audio/mpeg' };
+  }
+
+  // ADTS AAC frame sync (FF F1 / FF F9)
+  if (buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) {
+    return { ext: '.aac', mime: 'audio/aac' };
+  }
+
+  // MP3 MPEG audio frame sync (FF E0..FF FB)
+  if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) {
+    return { ext: '.mp3', mime: 'audio/mpeg' };
+  }
+
+  // WAV: RIFF....WAVE
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') {
+    return { ext: '.wav', mime: 'audio/wav' };
+  }
+
+  // Ogg: OggS
+  if (buf.subarray(0, 4).toString('ascii') === 'OggS') {
+    return { ext: '.ogg', mime: 'audio/ogg' };
+  }
+
+  // FLAC: fLaC
+  if (buf.subarray(0, 4).toString('ascii') === 'fLaC') {
+    return { ext: '.flac', mime: 'audio/flac' };
+  }
+
+  // MP4/M4A: ....ftyp
+  if (buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    return { ext: '.m4a', mime: 'audio/mp4' };
+  }
+
+  // WebM / EBML: 1A 45 DF A3
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return { ext: '.webm', mime: 'audio/webm' };
+  }
+
+  return null;
+}
+
+function runFfmpeg(args: string[]): Promise<NodeJS.ErrnoException | null> {
+  return withFfmpegSlot(
+    () =>
+      new Promise((resolve) => {
+        execFile(
+          FFMPEG_PATH,
+          args,
+          { maxBuffer: 5 * 1024 * 1024, timeout: 45000, killSignal: 'SIGKILL' },
+          (err) => {
+            resolve((err as NodeJS.ErrnoException) || null);
           }
-          return resolve(outputFilename);
-        }
+        );
+      })
+  );
+}
 
-        if (fs.existsSync(outputPath)) {
-          try { fs.unlinkSync(outputPath); } catch (e) {}
-        }
-        console.warn('[MediaService Warning] FFmpeg conversion failed, using fallback copy:', error?.message || 'empty output');
-        // Fallback: move/copy original input file to target directory
-        const fallbackFilename = `${filenamePrefix}_${Date.now()}${ext}`;
-        const fallbackPath = path.join(targetDir, fallbackFilename);
-
-        try {
-          fs.copyFileSync(inputPath, fallbackPath);
-          if (fs.existsSync(inputPath)) {
-            try { fs.unlinkSync(inputPath); } catch (e) {}
-          }
-          resolve(fallbackFilename);
-        } catch (copyErr) {
-          console.error('[MediaService Error] Fallback copy failed:', copyErr);
-          resolve(path.basename(inputPath));
-        }
-      }
-    );
-  });
+function safeUnlink(filePath: string) {
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {}
 }
 
 /**
- * Converts an uploaded audio file to standard 44.1kHz stereo MP3,
- * and deletes the original uploaded temp file. If FFmpeg fails, falls back gracefully.
+ * Validates image magic bytes, transcodes to bounded lossy WebP (preserving GIF animation up to 30s),
+ * and deletes the original temporary upload. Only falls back to the verified-magic original format
+ * if the FFmpeg binary itself is missing (ENOENT).
  */
-export function processAudioUpload(inputPath: string, targetDir: string, filenamePrefix: string): Promise<string> {
-  return new Promise((resolve) => {
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+export async function processImageUpload(
+  inputPath: string,
+  targetDir: string,
+  filenamePrefix: string
+): Promise<ProcessedMediaResult> {
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+
+  const detected = detectImageFormat(inputPath);
+  if (!detected) {
+    safeUnlink(inputPath);
+    throw new InvalidMediaError('Invalid or unsupported image file. Uploaded bytes do not match PNG, JPEG, GIF, or WebP.');
+  }
+
+  const suffix = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const outputFilename = `${filenamePrefix}_${suffix}.webp`;
+  const outputPath = path.join(targetDir, outputFilename);
+
+  const isGif = detected.ext === '.gif';
+  let error: NodeJS.ErrnoException | null = null;
+
+  if (isGif) {
+    error = await runFfmpeg([
+      '-i', inputPath,
+      '-t', '30',
+      '-vf', "scale='min(1200,iw)':'min(1200,ih)':force_original_aspect_ratio=decrease",
+      '-c:v', 'libwebp_anim',
+      '-lossless', '0',
+      '-quality', '80',
+      '-loop', '0',
+      '-y', outputPath
+    ]);
+    if (error && error.code !== 'ENOENT') {
+      safeUnlink(outputPath);
+      error = await runFfmpeg([
+        '-i', inputPath,
+        '-frames:v', '1',
+        '-vf', "scale='min(2400,iw)':'min(2400,ih)':force_original_aspect_ratio=decrease",
+        '-c:v', 'libwebp',
+        '-lossless', '0',
+        '-quality', '82',
+        '-compression_level', '4',
+        '-y', outputPath
+      ]);
     }
+  } else {
+    error = await runFfmpeg([
+      '-i', inputPath,
+      '-frames:v', '1',
+      '-vf', "scale='min(2400,iw)':'min(2400,ih)':force_original_aspect_ratio=decrease",
+      '-c:v', 'libwebp',
+      '-lossless', '0',
+      '-quality', '82',
+      '-compression_level', '4',
+      '-y', outputPath
+    ]);
+  }
 
-    const ext = path.extname(inputPath) || '.mp3';
-    const outputFilename = `${filenamePrefix}_${Date.now()}.mp3`;
-    const outputPath = path.join(targetDir, outputFilename);
+  if (!error && fs.existsSync(outputPath)) {
+    const stat = fs.statSync(outputPath);
+    if (stat.size > 0) {
+      safeUnlink(inputPath);
+      return {
+        filename: outputFilename,
+        sizeBytes: stat.size,
+        mimeType: 'image/webp'
+      };
+    }
+  }
 
-    // Run FFmpeg audio resampling: 44.1kHz, 2 channels, 190k bitrate
-    execFile(
-      FFMPEG_PATH,
-      ['-i', inputPath, '-ar', '44100', '-ac', '2', '-b:a', '190k', '-y', outputPath],
-      (error) => {
-        const hasValidOutput = !error && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0;
-        if (hasValidOutput) {
-          // Success: clean up input file
-          if (fs.existsSync(inputPath)) {
-            try { fs.unlinkSync(inputPath); } catch (e) {}
-          }
-          return resolve(outputFilename);
-        }
+  safeUnlink(outputPath);
 
-        if (fs.existsSync(outputPath)) {
-          try { fs.unlinkSync(outputPath); } catch (e) {}
-        }
-        console.warn('[MediaService Warning] FFmpeg audio conversion failed, using fallback copy:', error?.message || 'empty output');
-        const fallbackFilename = `${filenamePrefix}_${Date.now()}${ext}`;
-        const fallbackPath = path.join(targetDir, fallbackFilename);
+  if (error?.code !== 'ENOENT') {
+    safeUnlink(inputPath);
+    throw new InvalidMediaError('Image processing failed. Please upload a valid PNG, JPEG, GIF, or WebP file.');
+  }
 
-        try {
-          fs.copyFileSync(inputPath, fallbackPath);
-          if (fs.existsSync(inputPath)) {
-            try { fs.unlinkSync(inputPath); } catch (e) {}
-          }
-          resolve(fallbackFilename);
-        } catch (copyErr) {
-          console.error('[MediaService Error] Audio fallback copy failed:', copyErr);
-          resolve(path.basename(inputPath));
-        }
-      }
-    );
-  });
+  console.warn('[MediaService Warning] FFmpeg binary not found, falling back to verified image copy.');
+  const fallbackFilename = `${filenamePrefix}_${suffix}${detected.ext}`;
+  const fallbackPath = path.join(targetDir, fallbackFilename);
+
+  try {
+    fs.copyFileSync(inputPath, fallbackPath);
+    const stat = fs.statSync(fallbackPath);
+    safeUnlink(inputPath);
+    return {
+      filename: fallbackFilename,
+      sizeBytes: stat.size,
+      mimeType: detected.mime
+    };
+  } catch (copyErr) {
+    safeUnlink(fallbackPath);
+    safeUnlink(inputPath);
+    console.error('[MediaService Error] Fallback image copy failed:', copyErr);
+    throw new InvalidMediaError('Failed to save uploaded image.');
+  }
+}
+
+/**
+ * Validates audio magic bytes, converts uploaded audio to 44.1kHz stereo MP3 (capped at 15 min, audio-only),
+ * and deletes the original temporary upload. Only falls back to the verified-magic original format
+ * if the FFmpeg binary itself is missing (ENOENT).
+ */
+export async function processAudioUpload(
+  inputPath: string,
+  targetDir: string,
+  filenamePrefix: string
+): Promise<ProcessedMediaResult> {
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+
+  const detected = detectAudioFormat(inputPath);
+  if (!detected) {
+    safeUnlink(inputPath);
+    throw new InvalidMediaError('Invalid or unsupported audio file. Uploaded bytes do not match MP3, WAV, OGG, FLAC, M4A, AAC, or WebM.');
+  }
+
+  const suffix = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const outputFilename = `${filenamePrefix}_${suffix}.mp3`;
+  const outputPath = path.join(targetDir, outputFilename);
+
+  const error = await runFfmpeg([
+    '-i', inputPath,
+    '-vn',
+    '-t', '900',
+    '-ar', '44100',
+    '-ac', '2',
+    '-b:a', '190k',
+    '-y', outputPath
+  ]);
+
+  if (!error && fs.existsSync(outputPath)) {
+    const stat = fs.statSync(outputPath);
+    if (stat.size > 0) {
+      safeUnlink(inputPath);
+      return {
+        filename: outputFilename,
+        sizeBytes: stat.size,
+        mimeType: 'audio/mpeg'
+      };
+    }
+  }
+
+  safeUnlink(outputPath);
+
+  if (error?.code !== 'ENOENT') {
+    safeUnlink(inputPath);
+    throw new InvalidMediaError('Audio processing failed. Please upload a valid audio file.');
+  }
+
+  console.warn('[MediaService Warning] FFmpeg binary not found, falling back to verified audio copy.');
+  const fallbackFilename = `${filenamePrefix}_${suffix}${detected.ext}`;
+  const fallbackPath = path.join(targetDir, fallbackFilename);
+
+  try {
+    fs.copyFileSync(inputPath, fallbackPath);
+    const stat = fs.statSync(fallbackPath);
+    safeUnlink(inputPath);
+    return {
+      filename: fallbackFilename,
+      sizeBytes: stat.size,
+      mimeType: detected.mime
+    };
+  } catch (copyErr) {
+    safeUnlink(fallbackPath);
+    safeUnlink(inputPath);
+    console.error('[MediaService Error] Fallback audio copy failed:', copyErr);
+    throw new InvalidMediaError('Failed to save uploaded audio file.');
+  }
 }

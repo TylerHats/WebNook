@@ -1,13 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useRealtime } from '../../context/RealtimeContext';
 import { useToast } from '../../context/ToastContext';
-import { Bell, Check, X, UserPlus, MessageSquare, Heart, Sparkles, Trash2 } from 'lucide-react';
+import { Bell, Check, X, Trash2 } from 'lucide-react';
 import { formatSmartNotificationTime } from '../../utils/dateUtils';
-import { isSafeUrl } from '../../utils/sanitize';
+import { isSafeUrl } from '../../utils/urlValidation';
 
 export const NotificationDropdown: React.FC = () => {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
+  const { subscribe } = useRealtime();
   const { showToast } = useToast();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -18,12 +20,10 @@ export const NotificationDropdown: React.FC = () => {
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const loadNotifications = async () => {
-    if (!token || user?.requires_terms_acceptance || document.hidden) return;
+  const loadNotifications = useCallback(async () => {
+    if (!user || user.requires_terms_acceptance || document.hidden) return;
     try {
-      const res = await fetch('/api/notifications', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await fetch('/api/notifications', { credentials: 'same-origin' });
       const data = await res.json();
       if (res.ok) {
         setNotifications(data.notifications || []);
@@ -33,20 +33,24 @@ export const NotificationDropdown: React.FC = () => {
     } catch (e) {
       console.error('Error fetching notifications:', e);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
     loadNotifications();
-    const interval = setInterval(loadNotifications, 15000); // Poll every 15s
+
+    const unsubNotice = subscribe('notification:new', () => loadNotifications());
+    const unsubReconnect = subscribe('reconnect', () => loadNotifications());
+
     const onVisibility = () => {
       if (!document.hidden) loadNotifications();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      clearInterval(interval);
+      unsubNotice();
+      unsubReconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [token, user?.requires_terms_acceptance]);
+  }, [loadNotifications, subscribe]);
 
   // Handle clicking outside popover to close
   useEffect(() => {
@@ -60,38 +64,39 @@ export const NotificationDropdown: React.FC = () => {
   }, []);
 
   const handleMarkAllRead = async () => {
-    if (!token) return;
+    if (!user) return;
     try {
       await fetch('/api/notifications/read-all', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       setUnreadCount(0);
       setNotifications(prev => prev.map(n => ({ ...n, is_read: 1 })));
-    } catch (e) {}
+    } catch {}
   };
 
   const handleClearAll = async () => {
-    if (!token) return;
+    if (!user) return;
     try {
       await fetch('/api/notifications/clear-all', {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       setNotifications([]);
       setUnreadCount(0);
       showToast('All notifications cleared', 'info');
-    } catch (e) {
+    } catch {
       showToast('Failed to clear notifications', 'error');
     }
   };
 
   const handleRespondFriendRequest = async (requestId: number, action: 'accept' | 'reject') => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch('/api/notifications/respond-friend', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: requestId, action })
       });
       const data = await res.json();
@@ -102,7 +107,7 @@ export const NotificationDropdown: React.FC = () => {
       } else {
         showToast(data.error || 'Action failed', 'error');
       }
-    } catch (e) {
+    } catch {
       showToast('Error processing request', 'error');
     }
   };
@@ -111,7 +116,6 @@ export const NotificationDropdown: React.FC = () => {
 
   return (
     <div ref={dropdownRef} style={{ position: 'relative', display: 'inline-block' }}>
-      {/* Bell Trigger Button */}
       <button
         onClick={() => { setIsOpen(!isOpen); if (!isOpen) loadNotifications(); }}
         className="btn-secondary"
@@ -141,7 +145,6 @@ export const NotificationDropdown: React.FC = () => {
         )}
       </button>
 
-      {/* Hover Dropdown Popover */}
       {isOpen && (
         <div style={{
           position: 'absolute',
@@ -160,7 +163,6 @@ export const NotificationDropdown: React.FC = () => {
           display: 'flex',
           flexDirection: 'column'
         }}>
-          {/* Header & Tabs */}
           <div style={{ padding: '0.75rem 1rem', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(0,0,0,0.2)' }}>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <button
@@ -217,7 +219,6 @@ export const NotificationDropdown: React.FC = () => {
             </div>
           </div>
 
-          {/* Tab 1: Notices Content */}
           {activeTab === 'notices' && (
             <div style={{ overflowY: 'auto', flex: 1, padding: '0.5rem' }}>
               {(notifications || []).length === 0 ? (
@@ -290,7 +291,6 @@ export const NotificationDropdown: React.FC = () => {
             </div>
           )}
 
-          {/* Tab 2: Friend Requests Content */}
           {activeTab === 'friends' && (
             <div style={{ overflowY: 'auto', flex: 1, padding: '0.5rem' }}>
               {(pendingRequests || []).length === 0 ? (

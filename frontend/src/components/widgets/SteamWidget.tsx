@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Gamepad2, ExternalLink, Sparkles, Clock, Award } from 'lucide-react';
+import { isSafeUrl } from '../../utils/urlValidation';
 
 interface SteamWidgetProps {
   title?: string;
@@ -42,9 +43,10 @@ export const SteamWidget: React.FC<SteamWidgetProps> = ({
       setData(null);
       return;
     }
+    const controller = new AbortController();
     setLoading(true);
     setError(false);
-    fetch(`/api/integrations/steam/${encodeURIComponent(debouncedTarget)}`)
+    fetch(`/api/integrations/steam/${encodeURIComponent(debouncedTarget)}`, { signal: controller.signal })
       .then(res => {
         if (!res.ok) throw new Error('Steam fetch failed');
         return res.json();
@@ -53,10 +55,12 @@ export const SteamWidget: React.FC<SteamWidgetProps> = ({
         setData(resData);
         setLoading(false);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
         setError(true);
         setLoading(false);
       });
+    return () => controller.abort();
   }, [debouncedTarget]);
 
   const minContainerHeight = displayMode === 'none' ? '120px' : (displayMode === 'both' ? '390px' : '260px');
@@ -191,7 +195,7 @@ export const SteamWidget: React.FC<SteamWidgetProps> = ({
           <Gamepad2 size={20} />
           <span style={{ fontWeight: 700 }}>{title}</span>
         </div>
-        {player?.profileUrl && (
+        {player?.profileUrl && isSafeUrl(player.profileUrl, false, false) && (
           <a
             href={player.profileUrl}
             target="_blank"

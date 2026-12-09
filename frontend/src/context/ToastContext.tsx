@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 
 export type ToastType = 'success' | 'error' | 'info';
@@ -17,31 +17,64 @@ const ToastContext = createContext<ToastContextType>({ showToast: () => {} });
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  const showToast = (message: string, type: ToastType = 'info') => {
+  useEffect(() => {
+    return () => {
+      for (const timer of timersRef.current.values()) {
+        clearTimeout(timer);
+      }
+      timersRef.current.clear();
+    };
+  }, []);
+
+  const removeToast = useCallback((id: string) => {
+    const timer = timersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
+    setToasts(prev => prev.filter(t => t.id !== id));
+  }, []);
+
+  const showToast = useCallback((message: string, type: ToastType = 'info') => {
     const id = Math.random().toString(36).substring(2);
     setToasts(prev => [...prev, { id, message, type }]);
 
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      timersRef.current.delete(id);
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 4000);
-  };
-
-  const removeToast = (id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
-  };
+    timersRef.current.set(id, timer);
+  }, []);
 
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      <div className="toast-container">
+      <div className="toast-container" aria-live="polite">
         {toasts.map(toast => (
-          <div key={toast.id} className="toast-item">
-            {toast.type === 'success' && <CheckCircle2 size={18} color="#22c55e" />}
-            {toast.type === 'error' && <AlertCircle size={18} color="#ef4444" />}
-            {toast.type === 'info' && <Info size={18} color="#3b82f6" />}
+          <div key={toast.id} className="toast-item" role="status">
+            {toast.type === 'success' && <CheckCircle2 size={18} color="#22c55e" aria-hidden="true" />}
+            {toast.type === 'error' && <AlertCircle size={18} color="#ef4444" aria-hidden="true" />}
+            {toast.type === 'info' && <Info size={18} color="#3b82f6" aria-hidden="true" />}
             <span style={{ fontSize: '0.95rem', flex: 1 }}>{toast.message}</span>
-            <X size={16} style={{ cursor: 'pointer', opacity: 0.7 }} onClick={() => removeToast(toast.id)} />
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => removeToast(toast.id)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'inherit',
+                padding: '0.15rem',
+                cursor: 'pointer',
+                opacity: 0.75,
+                display: 'inline-flex',
+                alignItems: 'center'
+              }}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
         ))}
       </div>

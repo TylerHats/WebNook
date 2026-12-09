@@ -11,7 +11,8 @@ import {
 import { ImageCropModal } from '../components/ui/ImageCropModal';
 import { CustomSelect, CustomSelectOption } from '../components/ui/CustomSelect';
 import { formatSmartNotificationTime } from '../utils/dateUtils';
-import { isSafeUrl } from '../utils/sanitize';
+import { isSafeUrl } from '../utils/urlValidation';
+import { useRealtime } from '../context/RealtimeContext';
 
 // Markdown parser helper for standard chat messages
 const renderMessageMarkdown = (text: string) => {
@@ -87,7 +88,8 @@ const renderMessageMarkdown = (text: string) => {
 };
 
 export const MessagesPage: React.FC = () => {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
+  const { subscribe } = useRealtime();
   const { showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -95,12 +97,19 @@ export const MessagesPage: React.FC = () => {
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [oldestMessageId, setOldestMessageId] = useState<number | null>(null);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [isConvLocked, setIsConvLocked] = useState(false);
   const [lockedReason, setLockedReason] = useState('');
   const [isBugReportsChat, setIsBugReportsChat] = useState(false);
   const [isSystemChat, setIsSystemChat] = useState(false);
   const [activeFilter, setActiveFilter] = useState<'all' | 'direct' | 'group' | 'system'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const activeConvIdRef = useRef<number | null>(null);
+  activeConvIdRef.current = activeConvId;
+  const latestMessageIdRef = useRef<number | null>(null);
 
   // Mobile responsiveness states
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
@@ -152,10 +161,10 @@ export const MessagesPage: React.FC = () => {
 
   // Fetch conversations list
   const fetchConversations = async () => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch('/api/messages/conversations', {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         cache: 'no-store'
       });
       if (res.ok) {
@@ -169,10 +178,10 @@ export const MessagesPage: React.FC = () => {
 
   // Fetch accepted friends list
   const fetchFriends = async () => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch('/api/friends/list', {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         cache: 'no-store'
       });
       if (res.ok) {
@@ -188,34 +197,81 @@ export const MessagesPage: React.FC = () => {
     }
   };
 
-  // Fetch messages for active conversation
-  const fetchMessages = async (convId: number) => {
-    if (!token) return;
+  // Fetch messages for active conversation (cursor-paginated)
+  const fetchMessages = async (
+    convId: number,
+    options?: { beforeId?: number | null; afterId?: number | null }
+  ) => {
+    if (!user) return;
+    const isPrepend = Boolean(options?.beforeId);
+    const isIncremental = Boolean(options?.afterId);
+    const params = new URLSearchParams({ limit: '50' });
+    if (options?.beforeId) params.set('before_id', String(options.beforeId));
+    if (options?.afterId) params.set('after_id', String(options.afterId));
+
+    const streamEl = messageStreamRef.current;
+    const prevScrollHeight = isPrepend && streamEl ? streamEl.scrollHeight : 0;
+    const prevScrollTop = isPrepend && streamEl ? streamEl.scrollTop : 0;
+    if (isPrepend) setIsLoadingOlder(true);
+
     try {
-      const res = await fetch(`/api/messages/conversations/${convId}/messages`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await fetch(`/api/messages/conversations/${convId}/messages?${params.toString()}`, {
+        credentials: 'same-origin',
         cache: 'no-store'
       });
       if (res.ok) {
         const data = await res.json();
-        setMessages(data.messages || []);
-        setIsConvLocked(!!data.is_locked);
-        setLockedReason(data.locked_reason || '');
-        setIsBugReportsChat(!!data.is_bug_reports);
-        setIsSystemChat(!!data.is_system_chat);
-        fetchConversations();
+        if (activeConvIdRef.current !== convId) return;
+        const incoming: any[] = Array.isArray(data.messages) ? data.messages : [];
+
+        if (isPrepend) {
+          setMessages(prev => {
+            const seen = new Set(prev.map(m => m.id));
+            const older = incoming.filter(m => !seen.has(m.id));
+            return [...older, ...prev];
+          });
+          setHasMoreMessages(Boolean(data.has_more));
+          setOldestMessageId(data.next_before_id ?? null);
+          requestAnimationFrame(() => {
+            if (streamEl) {
+              streamEl.scrollTop = streamEl.scrollHeight - prevScrollHeight + prevScrollTop;
+            }
+          });
+        } else if (isIncremental) {
+          if (incoming.length > 0) {
+            setMessages(prev => {
+              const seen = new Set(prev.map(m => m.id));
+              const appended = incoming.filter(m => !seen.has(m.id));
+              return appended.length > 0 ? [...prev, ...appended] : prev;
+            });
+            latestMessageIdRef.current = incoming[incoming.length - 1].id;
+            fetchConversations();
+          }
+        } else {
+          setMessages(incoming);
+          setHasMoreMessages(Boolean(data.has_more));
+          setOldestMessageId(data.next_before_id ?? null);
+          latestMessageIdRef.current = data.latest_id ?? (incoming.length > 0 ? incoming[incoming.length - 1].id : null);
+          setIsConvLocked(Boolean(data.is_locked));
+          setLockedReason(data.locked_reason || '');
+          setIsBugReportsChat(Boolean(data.is_bug_reports));
+          setIsSystemChat(Boolean(data.is_system_chat));
+          fetchConversations();
+        }
       }
     } catch (err) {
       console.error('Failed to fetch messages:', err);
+    } finally {
+      if (isPrepend) setIsLoadingOlder(false);
     }
   };
 
   useEffect(() => {
-    if (token) {
+    if (user) {
       fetchConversations();
       fetchFriends();
     }
-  }, [token]);
+  }, [user?.id]);
 
   // Handle URL query parameter `?conv=ID`
   useEffect(() => {
@@ -239,24 +295,98 @@ export const MessagesPage: React.FC = () => {
     }
   }, [conversations, activeConvId]);
 
-  // Poll for messages in active conversation (paused while tab is hidden)
+  // Load active conversation messages initially and catch up incrementally on visibility change
   useEffect(() => {
-    if (!activeConvId) return;
+    if (!activeConvId || !user) return;
+    setHasMoreMessages(false);
+    setOldestMessageId(null);
+    latestMessageIdRef.current = null;
     fetchMessages(activeConvId);
-    const interval = setInterval(() => {
-      if (!document.hidden) {
-        fetchMessages(activeConvId);
-      }
-    }, 4000);
+
     const onVisibility = () => {
-      if (!document.hidden) fetchMessages(activeConvId);
+      if (!document.hidden && activeConvIdRef.current === activeConvId) {
+        fetchConversations();
+        if (latestMessageIdRef.current) {
+          fetchMessages(activeConvId, { afterId: latestMessageIdRef.current });
+        } else {
+          fetchMessages(activeConvId);
+        }
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [activeConvId]);
+  }, [activeConvId, user?.id]);
+
+  // Subscribe to real-time SSE message, reaction, and conversation events
+  useEffect(() => {
+    if (!user) return;
+
+    const unsubMessageNew = subscribe('message:new', (payload: any) => {
+      const convId = Number(payload?.conversation_id);
+      const msg = payload?.message;
+      if (convId && convId === activeConvIdRef.current && msg) {
+        setMessages(prev => (prev.some(m => m.id === msg.id) ? prev : [...prev, msg]));
+        if (!latestMessageIdRef.current || msg.id > latestMessageIdRef.current) {
+          latestMessageIdRef.current = msg.id;
+        }
+        if (!document.hidden && msg.sender_id !== user.id) {
+          fetch(`/api/messages/conversations/${convId}/read`, {
+            method: 'POST',
+            credentials: 'same-origin'
+          }).catch(() => {});
+        }
+      }
+      fetchConversations();
+    });
+
+    const unsubReaction = subscribe('message:reaction', (payload: any) => {
+      const convId = Number(payload?.conversation_id);
+      const messageId = Number(payload?.message_id);
+      if (convId !== activeConvIdRef.current || !messageId) return;
+      const incomingReactions = Array.isArray(payload?.reactions)
+        ? payload.reactions.map((r: any) => ({
+            ...r,
+            user_reacted: Array.isArray(r.users) ? r.users.includes(user.username) : Boolean(r.user_reacted)
+          }))
+        : [];
+      setMessages(prev =>
+        prev.map(m => (m.id === messageId ? { ...m, reactions: incomingReactions } : m))
+      );
+    });
+
+    const unsubConvUpdated = subscribe('conversation:updated', (payload: any) => {
+      if (payload?.action !== 'read') {
+        fetchConversations();
+      }
+      const convId = Number(payload?.conversation_id);
+      if (
+        convId &&
+        convId === activeConvIdRef.current &&
+        (payload?.action === 'member_added' || payload?.action === 'member_left' || payload?.action === 'settings')
+      ) {
+        fetchMessages(convId, latestMessageIdRef.current ? { afterId: latestMessageIdRef.current } : undefined);
+      }
+    });
+
+    const unsubReconnect = subscribe('reconnect', () => {
+      fetchConversations();
+      if (activeConvIdRef.current) {
+        fetchMessages(
+          activeConvIdRef.current,
+          latestMessageIdRef.current ? { afterId: latestMessageIdRef.current } : undefined
+        );
+      }
+    });
+
+    return () => {
+      unsubMessageNew();
+      unsubReaction();
+      unsubConvUpdated();
+      unsubReconnect();
+    };
+  }, [subscribe, user?.id, user?.username]);
 
   // Smart auto-scroll: scroll on conversation switch or when already near bottom / sending own message
   useEffect(() => {
@@ -295,13 +425,13 @@ export const MessagesPage: React.FC = () => {
 
   // Upload cropped group icon to /api/nook/upload/group-avatar instead of embedding data URLs
   const handleCropComplete = async (croppedFile: File) => {
-    if (!token) return;
+    if (!user) return;
     const formData = new FormData();
     formData.append('avatar', croppedFile);
     try {
       const res = await fetch('/api/nook/upload/group-avatar', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -324,14 +454,14 @@ export const MessagesPage: React.FC = () => {
   const getConvTitle = (conv: any) => {
     if (!conv) return '';
     if (conv.type === 'group') return conv.name || 'Group Chat';
-    if (conv.type === 'bug_reports' || conv.name?.includes('Bug Reports')) {
+    if (conv.type === 'bug_reports') {
       return 'Bug Reports & Feature Requests 🐛';
     }
     
     const members = conv.members || [];
-    const isSystemChat = conv.name === 'System 🤖' || members.some((m: any) => m.username === 'system' || m.role === 'system');
+    const isSystemConv = conv.type === 'direct' && members.some((m: any) => m.role === 'system');
 
-    if (isSystemChat) {
+    if (isSystemConv) {
       return 'System Announcement 🤖';
     }
 
@@ -344,20 +474,20 @@ export const MessagesPage: React.FC = () => {
   const getConvAvatar = (conv: any) => {
     if (!conv) return null;
     if (conv.type === 'group') {
-      if (conv.avatar_url) {
+      if (conv.avatar_url && isSafeUrl(conv.avatar_url, true, false)) {
         return <img src={conv.avatar_url} alt={conv.name} style={{ width: '32px', height: '32px', borderRadius: '50%', objectFit: 'cover' }} />;
       }
       return <Users size={20} />;
     }
 
-    if (conv.type === 'bug_reports' || conv.name?.includes('Bug Reports')) {
+    if (conv.type === 'bug_reports') {
       return <Bug size={20} color="#ef4444" />;
     }
 
     const members = conv.members || [];
-    const isSystemChat = conv.name === 'System 🤖' || members.some((m: any) => m.username === 'system' || m.role === 'system');
+    const isSystemConv = conv.type === 'direct' && members.some((m: any) => m.role === 'system');
 
-    if (isSystemChat) {
+    if (isSystemConv) {
       return <Bot size={20} color="var(--accent-color)" />;
     }
 
@@ -373,7 +503,7 @@ export const MessagesPage: React.FC = () => {
     if (activeFilter === 'direct' && c.type !== 'direct') return false;
     if (activeFilter === 'group' && c.type !== 'group') return false;
     if (activeFilter === 'system') {
-      const isSys = c.type === 'bug_reports' || c.name?.includes('Bug Reports') || (c.members || []).some((m: any) => m.role === 'system' || m.username === 'system');
+      const isSys = c.type === 'bug_reports' || (c.type === 'direct' && (c.members || []).some((m: any) => m.role === 'system'));
       if (!isSys) return false;
     }
     if (searchQuery.trim()) {
@@ -392,7 +522,8 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch(`/api/messages/conversations/${activeConvId}/messages`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           content: messageText,
           reply_to_id: replyingToMessage ? replyingToMessage.id : null
@@ -402,7 +533,10 @@ export const MessagesPage: React.FC = () => {
       if (res.ok) {
         setMessageText('');
         setReplyingToMessage(null);
-        fetchMessages(activeConvId);
+        fetchMessages(
+          activeConvId,
+          latestMessageIdRef.current ? { afterId: latestMessageIdRef.current } : undefined
+        );
       } else {
         showToast(data.error || 'Failed to send message', 'error');
       }
@@ -415,11 +549,12 @@ export const MessagesPage: React.FC = () => {
 
   // Toggle Reaction Handler
   const handleToggleReaction = async (messageId: number, emoji: string) => {
-    if (!activeConvId || !token) return;
+    if (!activeConvId || !user) return;
     try {
       const res = await fetch(`/api/messages/conversations/${activeConvId}/messages/${messageId}/reactions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ emoji })
       });
       const data = await res.json();
@@ -447,7 +582,8 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch(`/api/messages/conversations/${activeConv.id}/mute`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ is_muted: newMuteState })
       });
       if (res.ok) {
@@ -465,7 +601,8 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch(`/api/messages/conversations/${activeConvId}/settings`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ name: editGroupName, avatar_url: editGroupAvatarUrl })
       });
       if (res.ok) {
@@ -488,7 +625,8 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch(`/api/messages/conversations/${activeConvId}/members`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ new_member_id: Number(selectedAddMemberId) })
       });
       const data = await res.json();
@@ -513,7 +651,7 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch(`/api/messages/conversations/${activeConvId}/leave`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       if (res.ok) {
         showToast('You left the group chat', 'info');
@@ -535,7 +673,7 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch(`/api/messages/conversations/${convId}/pin`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       if (res.ok) {
         const data = await res.json();
@@ -556,7 +694,8 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch('/api/messages/conversations/direct', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ target_user_id: Number(selectedFriendForDm) })
       });
       const data = await res.json();
@@ -586,7 +725,8 @@ export const MessagesPage: React.FC = () => {
     try {
       const res = await fetch('/api/messages/conversations/group', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           name: newGroupName,
           avatar_url: newGroupAvatarUrl,
@@ -627,9 +767,17 @@ export const MessagesPage: React.FC = () => {
     }, 50);
   };
 
-  const reactionOptions = (user as any)?.reaction_picker_json
-    ? (typeof (user as any).reaction_picker_json === 'string' ? JSON.parse((user as any).reaction_picker_json) : (user as any).reaction_picker_json)
-    : ['👍', '❤️', '😂', '🔥', '😮', '🎉'];
+  const reactionOptions: string[] = (() => {
+    const raw = (user as any)?.reaction_picker_json;
+    if (!raw) return ['👍', '❤️', '😂', '🔥', '😮', '🎉'];
+    if (Array.isArray(raw)) return raw;
+    try {
+      const parsed = JSON.parse(String(raw));
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : ['👍', '❤️', '😂', '🔥', '😮', '🎉'];
+    } catch {
+      return ['👍', '❤️', '😂', '🔥', '😮', '🎉'];
+    }
+  })();
 
   return (
     <div style={{ paddingTop: '2rem', paddingBottom: '2rem', paddingLeft: '1.5rem', paddingRight: '1.5rem', maxWidth: '1280px', margin: '0 auto', boxSizing: 'border-box' }}>
@@ -839,7 +987,7 @@ export const MessagesPage: React.FC = () => {
 
                     {(() => {
                       const targetUser = (activeConv.members || []).find((m: any) => m.id !== user?.id)?.username || activeConv.target_username;
-                      const isSpecialChat = activeConv.type === 'bug_reports' || activeConv.name === 'System 🤖' || targetUser === 'system';
+                      const isSpecialChat = activeConv.type === 'bug_reports' || (activeConv.type === 'direct' && (activeConv.members || []).some((m: any) => m.role === 'system'));
 
                       if (targetUser && !isSpecialChat && activeConv.type !== 'group') {
                         return (
@@ -968,6 +1116,19 @@ export const MessagesPage: React.FC = () => {
                   }}
                   style={{ flex: 1, padding: '1.25rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
                 >
+                  {hasMoreMessages && activeConvId && (
+                    <div style={{ textAlign: 'center', marginBottom: '0.25rem' }}>
+                      <button
+                        type="button"
+                        disabled={isLoadingOlder || !oldestMessageId}
+                        onClick={() => oldestMessageId && fetchMessages(activeConvId, { beforeId: oldestMessageId })}
+                        className="btn-secondary"
+                        style={{ fontSize: '0.78rem', padding: '0.35rem 0.9rem' }}
+                      >
+                        {isLoadingOlder ? 'Loading older messages...' : 'Load older messages'}
+                      </button>
+                    </div>
+                  )}
                   {messages.length === 0 ? (
                     <div style={{ textAlign: 'center', margin: 'auto', opacity: 0.5, fontSize: '0.9rem' }}>
                       {isBugReportsChat

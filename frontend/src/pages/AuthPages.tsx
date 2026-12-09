@@ -3,7 +3,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { startAuthentication } from '@simplewebauthn/browser';
-import { KeyRound, ShieldCheck, Mail, Lock, User, Sparkles, ArrowLeft, CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { KeyRound, ShieldCheck, Mail, Lock, User, Sparkles, ArrowLeft, CheckCircle2, AlertTriangle, X, Ticket } from 'lucide-react';
 import { PasswordComplexityIndicator } from '../components/ui/PasswordComplexityIndicator';
 import { LegalDocumentsPayload, LegalDocumentsView } from '../components/ui/LegalDocumentsView';
 
@@ -21,7 +21,13 @@ export const LoginPage: React.FC = () => {
 
   const getPostLoginDestination = (username: string) => {
     const redirect = searchParams.get('redirect');
-    if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
+    if (
+      redirect &&
+      redirect.startsWith('/') &&
+      !redirect.startsWith('//') &&
+      !redirect.startsWith('/\\') &&
+      !redirect.includes('://')
+    ) {
       return redirect;
     }
     return `/nook/${username}`;
@@ -35,6 +41,7 @@ export const LoginPage: React.FC = () => {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           usernameOrEmail,
           password,
@@ -48,7 +55,7 @@ export const LoginPage: React.FC = () => {
           setRequiresMfa(true);
           showToast('TOTP 2FA code required', 'info');
         } else {
-          login(data.token, data.user);
+          login(data.user);
           showToast('Logged in successfully!', 'success');
           navigate(getPostLoginDestination(data.user.username));
         }
@@ -68,21 +75,29 @@ export const LoginPage: React.FC = () => {
       const optRes = await fetch('/api/mfa/passkey/login-options', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ username: usernameOrEmail || undefined })
       });
 
-      const { options, session_id } = await optRes.json();
+      const optData = await optRes.json().catch(() => ({}));
+      if (!optRes.ok || !optData.options) {
+        showToast(optData.error || 'Failed to start passkey login', 'error');
+        return;
+      }
+
+      const { options, session_id } = optData;
       const asseResp = await startAuthentication(options);
 
       const verifyRes = await fetch('/api/mfa/passkey/login-verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ session_id, response: asseResp })
       });
 
       const verifyData = await verifyRes.json();
       if (verifyRes.ok && verifyData.verified) {
-        login(verifyData.token, verifyData.user);
+        login(verifyData.user);
         showToast('Passkey authentication successful!', 'success');
         navigate(getPostLoginDestination(verifyData.user.username));
       } else {
@@ -191,11 +206,15 @@ export const RegisterPage: React.FC = () => {
   const { login } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialInvite = searchParams.get('invite') || '';
 
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState(initialInvite);
+  const [inviteOnlyRequired, setInviteOnlyRequired] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [legalData, setLegalData] = useState<LegalDocumentsPayload | null>(null);
   const [legalModalTab, setLegalModalTab] = useState<'terms' | 'privacy' | null>(null);
@@ -208,6 +227,15 @@ export const RegisterPage: React.FC = () => {
         if (data) setLegalData(data);
       })
       .catch(() => {});
+
+    fetch('/api/auth/registration-config', { cache: 'no-store', credentials: 'same-origin' })
+      .then(res => (res.ok ? res.json() : null))
+      .then(cfg => {
+        if (cfg && typeof cfg.invite_only === 'boolean') {
+          setInviteOnlyRequired(cfg.invite_only);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -216,17 +244,23 @@ export const RegisterPage: React.FC = () => {
       showToast('Please read and accept the Terms & Conditions and Privacy Policy to continue.', 'error');
       return;
     }
+    if (inviteOnlyRequired && !inviteCode.trim()) {
+      showToast('An invite code is required to register on this instance.', 'error');
+      return;
+    }
 
     setIsLoading(true);
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           username,
           email,
           password,
           display_name: displayName,
+          invite_code: inviteCode.trim() || undefined,
           accepted_terms: true,
           accepted_terms_version: legalData?.version || '1.0'
         })
@@ -234,7 +268,7 @@ export const RegisterPage: React.FC = () => {
 
       const data = await res.json();
       if (res.ok) {
-        login(data.token, data.user);
+        login(data.user);
         showToast('Account created! Welcome aboard!', 'success');
         if (data.user.is_email_verified === false) {
           navigate('/verify-email');
@@ -314,6 +348,23 @@ export const RegisterPage: React.FC = () => {
             <PasswordComplexityIndicator password={password} />
           </div>
 
+          {(inviteOnlyRequired || initialInvite.length > 0) && (
+            <div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}>
+                <Ticket size={14} color="var(--accent-color)" />
+                <span>Invite Code {inviteOnlyRequired ? '(Required)' : '(Optional)'}</span>
+              </label>
+              <input
+                type="text"
+                required={inviteOnlyRequired}
+                placeholder="Enter invite code..."
+                value={inviteCode}
+                onChange={e => setInviteCode(e.target.value.toUpperCase())}
+                style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--border-radius-btn)', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)', fontFamily: 'monospace', letterSpacing: '0.05em' }}
+              />
+            </div>
+          )}
+
           <div
             style={{
               background: 'rgba(255,255,255,0.04)',
@@ -389,12 +440,18 @@ export const RegisterPage: React.FC = () => {
                 <X size={18} />
               </button>
             </div>
-            <LegalDocumentsView
-              data={legalData}
-              activeTab={legalModalTab}
-              onTabChange={setLegalModalTab}
-              maxHeight="60vh"
-            />
+            {legalData ? (
+              <LegalDocumentsView
+                data={legalData}
+                activeTab={legalModalTab}
+                onTabChange={setLegalModalTab}
+                maxHeight="60vh"
+              />
+            ) : (
+              <div style={{ padding: '1.5rem', textAlign: 'center', opacity: 0.75, fontSize: '0.9rem' }}>
+                Legal documents could not be loaded cleanly. Use "Open Full Page" below to view the policy pages.
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
               <Link to={legalModalTab === 'terms' ? '/terms' : '/privacy'} target="_blank" rel="noopener noreferrer" className="btn-secondary" style={{ textDecoration: 'none', fontSize: '0.85rem' }}>
                 Open Full Page ↗

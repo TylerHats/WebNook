@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -7,7 +7,7 @@ import { Mail, CheckCircle2, AlertCircle, RefreshCw, ArrowRight, Sparkles } from
 export const VerifyEmailPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
-  const { user, token: authToken, refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -16,6 +16,7 @@ export const VerifyEmailPage: React.FC = () => {
   );
   const [message, setMessage] = useState('');
   const [isResending, setIsResending] = useState(false);
+  const verifiedTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (user?.is_email_verified) {
@@ -24,16 +25,21 @@ export const VerifyEmailPage: React.FC = () => {
     }
 
     if (token) {
-      fetch(`/api/auth/verify-email?token=${token}`)
-        .then(res => res.json())
-        .then(async data => {
+      if (verifiedTokenRef.current === token) return;
+      verifiedTokenRef.current = token;
+
+      fetch(`/api/auth/verify-email?token=${encodeURIComponent(token)}`, { credentials: 'same-origin' })
+        .then(async res => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setStatus('error');
+            setMessage(data.error || 'Failed to verify email token.');
+            return;
+          }
           if (data.already_verified) {
             await refreshUser();
             setStatus('already_verified');
             setMessage(data.message);
-          } else if (data.error) {
-            setStatus('error');
-            setMessage(data.error);
           } else {
             await refreshUser();
             setStatus('success');
@@ -44,14 +50,13 @@ export const VerifyEmailPage: React.FC = () => {
           setStatus('error');
           setMessage('Failed to verify email token. Please try again.');
         });
-    } else if (authToken && !user?.is_email_verified) {
-      // Re-check user auth status from backend in case user verified
+    } else if (user && !user.is_email_verified) {
       refreshUser();
     }
-  }, [token, authToken]);
+  }, [token, user?.id]);
 
   const handleResend = async () => {
-    if (!authToken) {
+    if (!user) {
       showToast('Please log in to resend verification email.', 'error');
       navigate('/login');
       return;
@@ -61,7 +66,7 @@ export const VerifyEmailPage: React.FC = () => {
     try {
       const res = await fetch('/api/auth/resend-verification', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` }
+        credentials: 'same-origin'
       });
       const data = await res.json();
       if (res.ok) {
@@ -121,17 +126,24 @@ export const VerifyEmailPage: React.FC = () => {
             <p style={{ opacity: 0.8, fontSize: '0.95rem', marginBottom: '1.75rem', lineHeight: 1.5 }}>
               {message || 'Your email address has been successfully verified.'}
             </p>
-            <button
-              onClick={async () => {
-                await refreshUser();
-                navigate(user?.onboarding_completed ? `/nook/${user.username}` : '/onboarding');
-              }}
-              className="btn-primary"
-              style={{ margin: '0 auto', fontSize: '1rem', padding: '0.75rem 1.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}
-            >
-              <span>{user?.onboarding_completed ? 'Go to My Nook' : 'Start Nook Onboarding Wizard'}</span>
-              <ArrowRight size={18} />
-            </button>
+            {user ? (
+              <button
+                onClick={async () => {
+                  await refreshUser();
+                  navigate(user.onboarding_completed ? `/nook/${user.username}` : '/onboarding');
+                }}
+                className="btn-primary"
+                style={{ margin: '0 auto', fontSize: '1rem', padding: '0.75rem 1.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}
+              >
+                <span>{user.onboarding_completed ? 'Go to My Nook' : 'Start Nook Onboarding Wizard'}</span>
+                <ArrowRight size={18} />
+              </button>
+            ) : (
+              <Link to="/login" className="btn-primary" style={{ margin: '0 auto', fontSize: '1rem', padding: '0.75rem 1.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span>Sign In to Account</span>
+                <ArrowRight size={18} />
+              </Link>
+            )}
           </div>
         )}
 

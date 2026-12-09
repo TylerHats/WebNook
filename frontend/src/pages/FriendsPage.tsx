@@ -5,7 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { Users, UserPlus, Star, Check, X, Trash2, Search, Heart, Sparkles } from 'lucide-react';
 
 export const FriendsPage: React.FC = () => {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [friends, setFriends] = useState<any[]>([]);
@@ -16,11 +16,9 @@ export const FriendsPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
 
   const loadFriendsData = async () => {
-    if (!token) return;
+    if (!user) return;
     try {
-      const res = await fetch('/api/friends/list', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await fetch('/api/friends/list', { credentials: 'same-origin' });
       const data = await res.json();
       if (res.ok) {
         setFriends(data.friends || []);
@@ -36,16 +34,17 @@ export const FriendsPage: React.FC = () => {
 
   useEffect(() => {
     loadFriendsData();
-  }, [token]);
+  }, [user?.id]);
 
   const handleSendRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!targetUsername || !token) return;
+    if (!targetUsername || !user) return;
 
     try {
       const res = await fetch('/api/friends/request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: targetUsername })
       });
       const data = await res.json();
@@ -62,11 +61,12 @@ export const FriendsPage: React.FC = () => {
   };
 
   const handleRespondRequest = async (requestId: number, action: 'accept' | 'reject') => {
-    if (!token) return;
+    if (!user) return;
     try {
       const res = await fetch('/api/notifications/respond-friend', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: requestId, action })
       });
       const data = await res.json();
@@ -82,7 +82,7 @@ export const FriendsPage: React.FC = () => {
   };
 
   const handleToggleFavorite = async (friendshipId: number, currentFav: boolean) => {
-    if (!token) return;
+    if (!user) return;
     const updatedFavorites = friends.map(f => {
       if (f.friendship_id === friendshipId) {
         return { friendship_id: f.friendship_id, is_favorite: !currentFav, top_position: !currentFav ? 1 : 0 };
@@ -93,7 +93,8 @@ export const FriendsPage: React.FC = () => {
     try {
       const res = await fetch('/api/friends/favorites', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ favorites: updatedFavorites })
       });
       if (res.ok) {
@@ -106,11 +107,11 @@ export const FriendsPage: React.FC = () => {
   };
 
   const handleRemoveFriend = async (friendshipId: number, friendName: string) => {
-    if (!token || !window.confirm(`Are you sure you want to remove @${friendName} from your friends?`)) return;
+    if (!user || !window.confirm(`Are you sure you want to remove @${friendName} from your friends?`)) return;
     try {
       const res = await fetch(`/api/friends/${friendshipId}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'same-origin'
       });
       if (res.ok) {
         showToast('Friend removed', 'info');
@@ -118,6 +119,25 @@ export const FriendsPage: React.FC = () => {
       }
     } catch (e) {
       showToast('Failed to remove friend', 'error');
+    }
+  };
+
+  const handleCancelOutgoing = async (requestId: number, recipientUsername: string) => {
+    if (!user) return;
+    try {
+      const res = await fetch(`/api/friends/${requestId}`, {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      if (res.ok) {
+        showToast(`Cancelled friend request to @${recipientUsername}`, 'info');
+        loadFriendsData();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Failed to cancel friend request', 'error');
+      }
+    } catch (e) {
+      showToast('Failed to cancel friend request', 'error');
     }
   };
 
@@ -183,6 +203,42 @@ export const FriendsPage: React.FC = () => {
                     <X size={14} />
                   </button>
                 </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Pending Outgoing Sent Friend Requests Panel */}
+      {pendingOutgoing.length > 0 && (
+        <div className="nook-panel" style={{ marginBottom: '1.5rem' }}>
+          <div className="nook-panel-header">
+            <UserPlus size={20} />
+            <span>Pending Sent Friend Requests ({pendingOutgoing.length})</span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+            {pendingOutgoing.map(req => (
+              <div key={req.request_id} style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', background: 'rgba(0,0,0,0.2)', padding: '0.75rem', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                <img
+                  src={req.avatar_url || '/branding/default_avatar.svg'}
+                  alt={req.username}
+                  style={{ width: '46px', height: '46px', borderRadius: '50%', objectFit: 'cover' }}
+                />
+                <div style={{ flex: 1, overflow: 'hidden' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{req.display_name || req.username}</div>
+                  <div style={{ fontSize: '0.75rem', opacity: 0.6 }}>@{req.username} • Pending</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCancelOutgoing(req.request_id, req.username)}
+                  className="btn-secondary"
+                  style={{ padding: '0.4rem 0.65rem', fontSize: '0.78rem', color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.45)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                  title="Cancel sent request"
+                >
+                  <X size={13} />
+                  <span>Cancel</span>
+                </button>
               </div>
             ))}
           </div>

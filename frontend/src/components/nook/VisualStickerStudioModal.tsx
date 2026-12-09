@@ -47,7 +47,6 @@ interface VisualStickerStudioModalProps {
   styleOverrides?: NookStyleOverrides;
   cardLayout?: CardConfigItem[];
   hobbies?: any[];
-  token?: string | null;
   user?: any;
   nookSettings?: any;
   favoriteMovies?: any[];
@@ -79,7 +78,6 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
   styleOverrides,
   cardLayout,
   hobbies,
-  token,
   user,
   nookSettings,
   favoriteMovies,
@@ -272,7 +270,7 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
   const handleUploadCustomSticker = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !token) return;
+    if (!file || !user) return;
     setUploadError(null);
     setIsUploadingSticker(true);
     const formData = new FormData();
@@ -280,7 +278,7 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
     try {
       const res = await fetch('/api/nook/upload/sticker', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -654,7 +652,7 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
             <span>Add Sticker</span>
           </button>
 
-          {token && (
+          {user && (
             <label
               style={{
                 padding: '0.4rem 0.8rem',

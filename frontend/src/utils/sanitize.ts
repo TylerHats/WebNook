@@ -1,84 +1,78 @@
-const ALLOWED_HTML_TAGS = new Set([
+import DOMPurify from 'dompurify';
+import {
+  isSafeUrl,
+  normalizeSpotifyEmbedUrl,
+  normalizeAppleMusicEmbedUrl,
+  isSafeAudioUrl
+} from './urlValidation';
+
+export {
+  isSafeUrl,
+  normalizeSpotifyEmbedUrl,
+  normalizeAppleMusicEmbedUrl,
+  isSafeAudioUrl
+};
+
+const ALLOWED_HTML_TAGS = [
   'a', 'b', 'blockquote', 'br', 'caption', 'center', 'code', 'dd', 'del', 'details',
   'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'hr', 'i', 'img', 'ins', 'li', 'mark', 'ol', 'p', 'pre', 's', 'small', 'span',
   'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead',
-  'tr', 'u', 'ul'
-]);
+  'tr', 'u', 'ul', 'section', 'article', 'header', 'footer', 'aside', 'main', 'nav'
+];
 
-const STRIP_COMPLETELY_TAGS = new Set([
-  'script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'link', 'meta',
-  'base', 'form', 'input', 'button', 'textarea', 'select', 'option', 'template',
-  'noscript', 'applet', 'frame', 'frameset'
-]);
+const ALLOWED_ATTRS = [
+  'align', 'alt', 'aria-label', 'class', 'colspan', 'dir', 'height', 'href', 'lang',
+  'open', 'rel', 'role', 'rowspan', 'src', 'start', 'style', 'target', 'title', 'valign', 'width'
+];
 
-const ALLOWED_ATTRS = new Set([
-  'align', 'alt', 'class', 'colspan', 'height', 'href', 'open', 'rel',
-  'rowspan', 'src', 'start', 'style', 'target', 'title', 'width'
-]);
-
-/**
- * Validates that a URL uses an allowed safe scheme (http, https, optional mailto, or safe relative path).
- * Strips ASCII whitespace and control characters before checking protocol schemes to defeat obfuscation.
- */
-export function isSafeUrl(url: string | undefined | null, allowRelative = true, allowMailto = true): boolean {
-  if (!url || typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-
-  // Reject control chars or whitespace inside protocol checks
-  const normalized = trimmed.replace(/[\u0000-\u0020]+/g, '');
-  if (!normalized) return false;
-
-  if (allowRelative) {
-    if (
-      normalized.startsWith('#') ||
-      normalized.startsWith('?') ||
-      normalized.startsWith('./') ||
-      normalized.startsWith('../') ||
-      (normalized.startsWith('/') && !normalized.startsWith('//'))
-    ) {
-      return true;
-    }
-  }
-
-  const schemeMatch = normalized.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-  if (!schemeMatch) {
-    // No explicit scheme: only safe if relative URLs are permitted and it does not start with //
-    return allowRelative && !normalized.startsWith('//');
-  }
-
-  const scheme = schemeMatch[1].toLowerCase();
-  if (scheme === 'http' || scheme === 'https') return true;
-  if (allowMailto && scheme === 'mailto') return true;
-  return false;
+function decodeCssEscapes(value: string): string {
+  return value.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([^\r\n\f0-9a-fA-F])/g, (_, hex, ch) => {
+    if (ch) return ch;
+    const cp = parseInt(hex, 16);
+    if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff) return '';
+    return String.fromCodePoint(cp);
+  });
 }
 
-/**
- * Removes dangerous tokens from inline style attribute values.
- */
 function sanitizeInlineStyle(styleValue: string): string {
-  const cleaned = styleValue
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/expression\s*\([^)]*\)/gi, '')
-    .replace(/url\s*\([^)]*\)/gi, '')
-    .replace(/@import/gi, '')
-    .replace(/behavior\s*:/gi, '')
-    .replace(/-moz-binding\s*:/gi, '')
-    .replace(/javascript\s*:/gi, '')
-    .replace(/vbscript\s*:/gi, '')
-    .replace(/data\s*:/gi, '')
-    .trim();
-  return cleaned;
+  const decoded = decodeCssEscapes(styleValue);
+  const declarations = decoded.split(';');
+  const safeParts: string[] = [];
+
+  for (const decl of declarations) {
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!/^[a-z-]+$/.test(prop) || !val) continue;
+
+    const compact = val.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+    if (
+      compact.includes('expression(') ||
+      compact.includes('javascript:') ||
+      compact.includes('vbscript:') ||
+      compact.includes('behavior:') ||
+      compact.includes('-moz-binding') ||
+      compact.includes('@import') ||
+      compact.includes('data:') ||
+      compact.includes('url(') ||
+      (prop === 'position' && compact === 'fixed')
+    ) {
+      continue;
+    }
+    safeParts.push(`${prop}: ${val}`);
+  }
+
+  return safeParts.join('; ');
 }
 
 /**
- * Sanitizes custom user CSS by stripping script injection vectors, external imports,
- * legacy script expressions, and unsafe url() targets while keeping relative /uploads/ or http(s) URLs.
+ * Defense-in-depth client-side CSS sanitizer (backend already AST-sandboxes CSS via css-tree).
  */
 export function sanitizeCss(css: string | undefined | null): string {
   if (!css || typeof css !== 'string') return '';
-  let out = css
+  let out = decodeCssEscapes(css)
     .replace(/<\/?\s*style[^>]*>/gi, '')
     .replace(/<\/?\s*script[^>]*>/gi, '')
     .replace(/@import\b[^;]*(;|$)/gi, '')
@@ -87,11 +81,12 @@ export function sanitizeCss(css: string | undefined | null): string {
     .replace(/-moz-binding\s*:/gi, '/* blocked */:')
     .replace(/behavior\s*:/gi, '/* blocked */:')
     .replace(/javascript\s*:/gi, '/* blocked */:')
-    .replace(/vbscript\s*:/gi, '/* blocked */:');
+    .replace(/vbscript\s*:/gi, '/* blocked */:')
+    .replace(/position\s*:\s*fixed/gi, 'position: relative');
 
   out = out.replace(/url\(\s*(['"]?)([^)'"]*)\1\s*\)/gi, (_match, _quote, rawTarget: string) => {
     const target = rawTarget.trim();
-    if (isSafeUrl(target, true, false)) {
+    if (isSafeUrl(target, true, false) || /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(target)) {
       return `url("${target.replace(/"/g, '%22')}")`;
     }
     return 'none';
@@ -100,93 +95,64 @@ export function sanitizeCss(css: string | undefined | null): string {
   return out;
 }
 
+let purifyHookInstalled = false;
+
+function ensurePurifyHook(): void {
+  if (purifyHookInstalled || typeof window === 'undefined') return;
+  purifyHookInstalled = true;
+
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (!(node instanceof Element)) return;
+    const tag = node.tagName.toLowerCase();
+
+    if (tag === 'a') {
+      const href = node.getAttribute('href');
+      if (href && !isSafeUrl(href, true, true)) {
+        node.removeAttribute('href');
+      }
+      const target = (node.getAttribute('target') || '').trim().toLowerCase();
+      if (target === '_blank') {
+        node.setAttribute('target', '_blank');
+      } else {
+        node.removeAttribute('target');
+      }
+      node.setAttribute('rel', 'noopener noreferrer');
+    }
+
+    if (tag === 'img') {
+      const src = node.getAttribute('src');
+      if (!src || !isSafeUrl(src, true, false)) {
+        node.removeAttribute('src');
+        node.remove();
+        return;
+      }
+    }
+
+    if (node.hasAttribute('style')) {
+      const safeStyle = sanitizeInlineStyle(node.getAttribute('style') || '');
+      if (safeStyle) {
+        node.setAttribute('style', safeStyle);
+      } else {
+        node.removeAttribute('style');
+      }
+    }
+  });
+}
+
 /**
- * Strictly sanitizes custom HTML card content using the browser DOMParser.
- * Strips scripts, iframes, SVGs, event handlers, and unsafe href/src URLs.
+ * Strictly sanitizes custom HTML card content using DOMPurify.
+ * Strips scripts, iframes, SVGs, forms, DOM-clobbering id/name attrs, event handlers, and unsafe URLs.
  */
 export function sanitizeHtml(html: string | undefined | null): string {
   if (!html || typeof html !== 'string') return '';
-  if (typeof DOMParser === 'undefined') {
-    return '';
-  }
+  if (typeof window === 'undefined') return '';
+  ensurePurifyHook();
 
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
-
-  const cleanNode = (node: Node): void => {
-    const children = Array.from(node.childNodes);
-    for (const child of children) {
-      if (child.nodeType === Node.COMMENT_NODE) {
-        node.removeChild(child);
-        continue;
-      }
-      if (child.nodeType !== Node.ELEMENT_NODE) {
-        continue;
-      }
-
-      const el = child as Element;
-      const tag = el.tagName.toLowerCase();
-
-      if (STRIP_COMPLETELY_TAGS.has(tag)) {
-        node.removeChild(el);
-        continue;
-      }
-
-      // Recurse first so children are sanitized even if this node gets unwrapped
-      cleanNode(el);
-
-      if (!ALLOWED_HTML_TAGS.has(tag)) {
-        const frag = doc.createDocumentFragment();
-        while (el.firstChild) {
-          frag.appendChild(el.firstChild);
-        }
-        node.replaceChild(frag, el);
-        continue;
-      }
-
-      for (const attr of Array.from(el.attributes)) {
-        const name = attr.name.toLowerCase();
-        if (name.startsWith('on') || !ALLOWED_ATTRS.has(name)) {
-          el.removeAttribute(attr.name);
-          continue;
-        }
-
-        if (name === 'href') {
-          if (!isSafeUrl(attr.value, true, true)) {
-            el.removeAttribute('href');
-          }
-        } else if (name === 'src') {
-          if (!isSafeUrl(attr.value, true, false)) {
-            el.removeAttribute('src');
-          }
-        } else if (name === 'target') {
-          const val = attr.value.trim().toLowerCase();
-          if (val !== '_blank' && val !== '_self') {
-            el.setAttribute('target', '_blank');
-          }
-        } else if (name === 'style') {
-          const safeStyle = sanitizeInlineStyle(attr.value);
-          if (safeStyle) {
-            el.setAttribute('style', safeStyle);
-          } else {
-            el.removeAttribute('style');
-          }
-        }
-      }
-
-      if (tag === 'a') {
-        el.setAttribute('rel', 'noopener noreferrer');
-        if (!el.getAttribute('target')) {
-          el.setAttribute('target', '_blank');
-        }
-      }
-      if (tag === 'img' && !el.getAttribute('src')) {
-        node.removeChild(el);
-      }
-    }
-  };
-
-  cleanNode(doc.body);
-  return doc.body.innerHTML;
+  return DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: ALLOWED_HTML_TAGS,
+    ALLOWED_ATTR: ALLOWED_ATTRS,
+    ALLOW_DATA_ATTR: false,
+    FORBID_ATTR: ['id', 'name'],
+    ALLOW_UNKNOWN_PROTOCOLS: false
+  });
 }
-

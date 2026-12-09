@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -9,7 +9,7 @@ import { ImageCropModal } from '../components/ui/ImageCropModal';
 import { ALL_THEMES } from '../themes/registry';
 
 export const UserOnboardingPage: React.FC = () => {
-  const { user, token } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
   const { isInstallable, isStandalone, promptInstall } = usePWA();
   const navigate = useNavigate();
@@ -53,20 +53,29 @@ export const UserOnboardingPage: React.FC = () => {
   const [notifyEmailSystem, setNotifyEmailSystem] = useState(true);
 
   const [passkeys, setPasskeys] = useState<any[]>([]);
+  const [passkeyPassword, setPasskeyPassword] = useState('');
   const [isRegisteringPasskey, setIsRegisteringPasskey] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const avatarObjUrlRef = useRef<string | null>(null);
+  const bannerObjUrlRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (token) {
+    return () => {
+      if (avatarObjUrlRef.current) URL.revokeObjectURL(avatarObjUrlRef.current);
+      if (bannerObjUrlRef.current) URL.revokeObjectURL(bannerObjUrlRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) {
       fetchPasskeys();
     }
-  }, [token]);
+  }, [user?.id]);
 
   const fetchPasskeys = () => {
-    if (!token) return;
-    fetch('/api/mfa/passkeys', {
-      headers: { Authorization: `Bearer ${token}` }
-    })
+    if (!user) return;
+    fetch('/api/mfa/passkeys', { credentials: 'same-origin' })
       .then(res => res.json())
       .then(data => {
         if (data.passkeys) setPasskeys(data.passkeys);
@@ -75,28 +84,37 @@ export const UserOnboardingPage: React.FC = () => {
   };
 
   const handleRegisterPasskey = async () => {
-    if (!token) return;
+    if (!user) return;
+    if (!passkeyPassword) {
+      showToast('Enter your current password to register a passkey.', 'error');
+      return;
+    }
     setIsRegisteringPasskey(true);
     try {
       const optRes = await fetch('/api/mfa/passkey/register-options', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ password: passkeyPassword })
       });
-      const options = await optRes.json();
+      const options = await optRes.json().catch(() => ({}));
+      if (!optRes.ok) {
+        showToast(options.error || 'Password verification failed', 'error');
+        return;
+      }
       const attResp = await startRegistration(options);
 
       const verifyRes = await fetch('/api/mfa/passkey/register-verify', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(attResp)
       });
 
       const verifyData = await verifyRes.json();
       if (verifyRes.ok && verifyData.verified) {
         showToast('Passkey registered successfully for passwordless login!', 'success');
+        setPasskeyPassword('');
         fetchPasskeys();
       } else {
         showToast(verifyData.error || 'Passkey registration failed', 'error');
@@ -114,43 +132,51 @@ export const UserOnboardingPage: React.FC = () => {
   const [rawBannerFile, setRawBannerFile] = useState<File | null>(null);
 
   const handleCompleteOnboarding = async () => {
-    if (!token || !user) return;
+    if (!user) return;
     setIsSubmitting(true);
 
     try {
-      // 1. Upload Avatar File if provided
       if (avatarFile) {
         const avatarFormData = new FormData();
         avatarFormData.append('avatar', avatarFile);
         if (rawAvatarFile) {
           avatarFormData.append('avatar_original', rawAvatarFile);
         }
-        await fetch('/api/nook/upload/avatar', {
+        const avatarRes = await fetch('/api/nook/upload/avatar', {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: 'same-origin',
           body: avatarFormData
         });
+        if (!avatarRes.ok) {
+          const errData = await avatarRes.json().catch(() => ({}));
+          showToast(errData.error || 'Failed to upload avatar image', 'error');
+          return;
+        }
       }
 
-      // 2. Upload Banner File if provided
       if (bannerFile) {
         const bannerFormData = new FormData();
         bannerFormData.append('banner', bannerFile);
         if (rawBannerFile) {
           bannerFormData.append('banner_original', rawBannerFile);
         }
-        await fetch('/api/nook/upload/banner', {
+        const bannerRes = await fetch('/api/nook/upload/banner', {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: 'same-origin',
           body: bannerFormData
         });
+        if (!bannerRes.ok) {
+          const errData = await bannerRes.json().catch(() => ({}));
+          showToast(errData.error || 'Failed to upload banner image', 'error');
+          return;
+        }
       }
 
-      // 3. Save Theme Preference, Palette Colors & Nook Page Privacy
       const themeObj = ALL_THEMES.find(t => t.id === selectedTheme);
-      await fetch('/api/nook/customization', {
+      const custRes = await fetch('/api/nook/customization', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           theme: selectedTheme,
           visibility_nook: visibilityNook,
@@ -160,11 +186,16 @@ export const UserOnboardingPage: React.FC = () => {
           card_colors_json: { cardBg: themeObj?.palette.cardBg, border: themeObj?.palette.border }
         })
       });
+      if (!custRes.ok) {
+        const errData = await custRes.json().catch(() => ({}));
+        showToast(errData.error || 'Failed to save theme customization', 'error');
+        return;
+      }
 
-      // 4. Save Email Notification Preferences
-      await fetch('/api/nook/profile', {
+      const profRes = await fetch('/api/nook/profile', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           notify_email_guestbook: notifyEmailGuestbook,
           notify_email_friends: notifyEmailFriends,
@@ -172,11 +203,16 @@ export const UserOnboardingPage: React.FC = () => {
           notify_email_messages: notifyEmailMessages
         })
       });
+      if (!profRes.ok) {
+        const errData = await profRes.json().catch(() => ({}));
+        showToast(errData.error || 'Failed to save notification preferences', 'error');
+        return;
+      }
 
-      // 5. Submit Profile Info & Complete Onboarding
       const res = await fetch('/api/nook/onboarding/complete', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           display_name: displayName,
           bio,
@@ -263,6 +299,7 @@ export const UserOnboardingPage: React.FC = () => {
                             setRawAvatarFile(f);
                             setCropModal({ isOpen: true, file: f, title: 'Crop Profile Avatar', aspectRatio: 1, target: 'avatar' });
                           }
+                          e.target.value = '';
                         }}
                         style={{ display: 'none' }}
                       />
@@ -307,6 +344,7 @@ export const UserOnboardingPage: React.FC = () => {
                           setRawBannerFile(f);
                           setCropModal({ isOpen: true, file: f, title: 'Crop Header Banner Image', aspectRatio: 3, target: 'banner' });
                         }
+                        e.target.value = '';
                       }}
                       style={{ display: 'none' }}
                     />
@@ -567,7 +605,14 @@ export const UserOnboardingPage: React.FC = () => {
                 Register FaceID, TouchID, or YubiKey hardware passkey for 1-click passwordless login.
               </p>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <input
+                  type="password"
+                  placeholder="Confirm password..."
+                  value={passkeyPassword}
+                  onChange={e => setPasskeyPassword(e.target.value)}
+                  style={{ width: '190px', padding: '0.45rem 0.7rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)', color: 'var(--text-main)', fontSize: '0.82rem' }}
+                />
                 <button
                   type="button"
                   onClick={handleRegisterPasskey}
@@ -646,11 +691,17 @@ export const UserOnboardingPage: React.FC = () => {
         aspectRatio={cropModal.aspectRatio}
         onCropComplete={(croppedFile) => {
           if (cropModal.target === 'avatar') {
+            if (avatarObjUrlRef.current) URL.revokeObjectURL(avatarObjUrlRef.current);
+            const url = URL.createObjectURL(croppedFile);
+            avatarObjUrlRef.current = url;
             setAvatarFile(croppedFile);
-            setAvatarPreview(URL.createObjectURL(croppedFile));
+            setAvatarPreview(url);
           } else if (cropModal.target === 'banner') {
+            if (bannerObjUrlRef.current) URL.revokeObjectURL(bannerObjUrlRef.current);
+            const url = URL.createObjectURL(croppedFile);
+            bannerObjUrlRef.current = url;
             setBannerFile(croppedFile);
-            setBannerPreview(URL.createObjectURL(croppedFile));
+            setBannerPreview(url);
           }
           setCropModal({ isOpen: false, file: null, title: '', aspectRatio: 1, target: '' });
         }}

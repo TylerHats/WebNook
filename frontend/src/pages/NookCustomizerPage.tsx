@@ -1,11 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { Palette, Sparkles, Image, Music, Eye, Code, Plus, Trash2, Save, Gamepad2, Layers, CheckSquare, Volume2, Upload, FileText, ArrowUp, ArrowDown, Crop, RotateCcw } from 'lucide-react';
+import { Palette, Sparkles, Image, Music, Eye, Code, Plus, Trash2, Save, Gamepad2, Layers, CheckSquare, Volume2, Upload, FileText, ArrowUp, ArrowDown, Crop, RotateCcw, Shield, AlertTriangle } from 'lucide-react';
 import { StickerCanvas, Sticker } from '../components/nook/StickerCanvas';
 import { PRESET_STICKERS } from '../constants/presetStickers';
 
-import { VisualStickerStudioModal } from '../components/nook/VisualStickerStudioModal';
+const VisualStickerStudioModal = React.lazy(() =>
+  import('../components/nook/VisualStickerStudioModal').then(m => ({ default: m.VisualStickerStudioModal }))
+);
 import { MusicTrack } from '../components/widgets/MusicWidget';
 import { HobbiesWidget, HobbyItem } from '../components/widgets/HobbiesWidget';
 import { ImageCropModal } from '../components/ui/ImageCropModal';
@@ -58,7 +60,7 @@ const DEFAULT_CARD_LAYOUT: NookCardConfig[] = [
 ];
 
 export const NookCustomizerPage: React.FC = () => {
-  const { user, token, refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { showToast } = useToast();
 
   const [theme, setTheme] = useState('glassmorphism');
@@ -67,6 +69,11 @@ export const NookCustomizerPage: React.FC = () => {
   const [cardLayout, setCardLayout] = useState<NookCardConfig[]>(DEFAULT_CARD_LAYOUT);
 
   // Image Crop Modal state
+  const pendingAvatarOrigRef = useRef<File | null>(null);
+  const pendingBannerOrigRef = useRef<File | null>(null);
+  const skipFirstAutosaveRef = useRef(true);
+  const autosaveIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [cropModal, setCropModal] = useState<{
     isOpen: boolean;
     file: File | string | null;
@@ -205,11 +212,13 @@ export const NookCustomizerPage: React.FC = () => {
 
   const [isInitialLoaded, setIsInitialLoaded] = useState(false);
   const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [cssWarnings, setCssWarnings] = useState<string[]>([]);
+  const [isValidatingCss, setIsValidatingCss] = useState(false);
 
   useEffect(() => {
-    if (user && token) {
+    if (user) {
       fetch(`/api/nook/profile/${user.username}?_t=${Date.now()}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         cache: 'no-store'
       })
         .then(res => res.json())
@@ -387,7 +396,7 @@ export const NookCustomizerPage: React.FC = () => {
         .catch(err => console.error(err))
         .finally(() => setIsInitialLoaded(true));
     }
-  }, [user, token]);
+  }, [user?.id]);
   const handleApplyPalette = (palette: { bg: string; cardBg: string; accent: string; text: string; border: string }) => {
     setBgColor(palette.bg);
     setCardBgColor(palette.cardBg);
@@ -445,20 +454,20 @@ export const NookCustomizerPage: React.FC = () => {
   };
 
   const handleCustomStickerUpload = async (file: File | null) => {
-    if (!file || !token) return;
+    if (!file || !user) return;
     const formData = new FormData();
     formData.append('sticker', file);
 
     try {
       const res = await fetch('/api/nook/upload/sticker', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
       if (res.ok) {
         handleAddSticker(data.sticker_url);
-        showToast('Custom sticker uploaded & converted to lossless WebP!', 'success');
+        showToast('Custom sticker uploaded & converted to optimized WebP!', 'success');
       } else {
         showToast(data.error || 'Failed to upload sticker', 'error');
       }
@@ -484,8 +493,14 @@ export const NookCustomizerPage: React.FC = () => {
   const handleSearchSpotify = async () => {
     if (!spotifySearchQ.trim()) return;
     try {
-      const res = await fetch(`/api/integrations/spotify/search?q=${encodeURIComponent(spotifySearchQ)}`);
-      const data = await res.json();
+      const res = await fetch(`/api/integrations/spotify/search?q=${encodeURIComponent(spotifySearchQ)}`, {
+        credentials: 'same-origin'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Spotify search failed', 'error');
+        return;
+      }
       setSpotifyResults(data.tracks || []);
     } catch (e) {
       showToast('Spotify search failed', 'error');
@@ -495,8 +510,14 @@ export const NookCustomizerPage: React.FC = () => {
   const handleSearchMovies = async () => {
     if (!moviesSearchQ.trim()) return;
     try {
-      const res = await fetch(`/api/integrations/movies/search?q=${encodeURIComponent(moviesSearchQ)}`);
-      const data = await res.json();
+      const res = await fetch(`/api/integrations/movies/search?q=${encodeURIComponent(moviesSearchQ)}`, {
+        credentials: 'same-origin'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Movies search failed', 'error');
+        return;
+      }
       setMoviesResults(data.results || []);
     } catch (e) {
       showToast('Movies search failed', 'error');
@@ -506,8 +527,14 @@ export const NookCustomizerPage: React.FC = () => {
   const handleSearchBooks = async () => {
     if (!booksSearchQ.trim()) return;
     try {
-      const res = await fetch(`/api/integrations/books/search?q=${encodeURIComponent(booksSearchQ)}`);
-      const data = await res.json();
+      const res = await fetch(`/api/integrations/books/search?q=${encodeURIComponent(booksSearchQ)}`, {
+        credentials: 'same-origin'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Books search failed', 'error');
+        return;
+      }
       setBooksResults(data.books || []);
     } catch (e) {
       showToast('Books search failed', 'error');
@@ -515,19 +542,29 @@ export const NookCustomizerPage: React.FC = () => {
   };
 
   const handleStoryGraphCsvUpload = async (file: File | null) => {
-    if (!file || !token) return;
+    if (!file || !user) return;
     const formData = new FormData();
     formData.append('csv', file);
 
     try {
       const res = await fetch('/api/nook/import/storygraph', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
       if (res.ok && Array.isArray(data.books)) {
         setFavoriteBooks(prev => [...prev, ...data.books]);
+        setCardLayout(prev => {
+          let updatedFirstBooksCard = false;
+          return prev.map(card => {
+            if (card.type === 'books' && !updatedFirstBooksCard) {
+              updatedFirstBooksCard = true;
+              return { ...card, favorite_books: [...(card.favorite_books || []), ...data.books] };
+            }
+            return card;
+          });
+        });
         showToast(data.message || 'StoryGraph CSV imported!', 'success');
       } else {
         showToast(data.error || 'Failed to import CSV', 'error');
@@ -537,12 +574,41 @@ export const NookCustomizerPage: React.FC = () => {
     }
   };
 
-  const handleSave = async (silent = false, themeToSave?: string, overrideStickers?: Sticker[]) => {
-    if (!token) return;
+  const handleValidateCss = async () => {
+    if (!user) return;
+    setIsValidatingCss(true);
+    try {
+      const res = await fetch('/api/nook/css/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ css: customCss })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+        setCssWarnings(warnings);
+        if (warnings.length === 0) {
+          showToast('CSS validated cleanly for your .nook-user-scope sandbox!', 'success');
+        } else {
+          showToast(`CSS sanitized with ${warnings.length} security warning(s)`, 'info');
+        }
+      } else {
+        showToast(data.error || 'Failed to validate CSS', 'error');
+      }
+    } catch {
+      showToast('Error validating CSS', 'error');
+    } finally {
+      setIsValidatingCss(false);
+    }
+  };
+
+  const handleSave = async (silent = false, themeToSave?: string, overrideStickers?: Sticker[]): Promise<boolean> => {
+    if (!user) return false;
     setIsSaving(true);
 
-    const activeThemeToPersist = themeToSave || savedTheme;
-    const isThemeStagedUnsaved = !themeToSave && theme !== savedTheme;
+    const activeThemeToPersist = themeToSave || (!silent ? theme : savedTheme);
+    const isThemeStagedUnsaved = !!silent && !themeToSave && theme !== savedTheme;
 
     const bgToPersist = isThemeStagedUnsaved ? savedBgColor : bgColor;
     const cardBgToPersist = isThemeStagedUnsaved ? savedCardBgColor : cardBgColor;
@@ -573,9 +639,9 @@ export const NookCustomizerPage: React.FC = () => {
       const custRes = await fetch('/api/nook/customization', {
         method: 'PUT',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
+        credentials: 'same-origin',
         body: JSON.stringify({
           theme: activeThemeToPersist,
           visibility_nook: visibilityNook,
@@ -615,12 +681,13 @@ export const NookCustomizerPage: React.FC = () => {
       const stickRes = await fetch('/api/nook/stickers', {
         method: 'PUT',
         headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
+          'Content-Type': 'application/json'
         },
+        credentials: 'same-origin',
         body: JSON.stringify({ stickers: stickersToPersist })
       });
 
+      const custData = await custRes.json().catch(() => ({}));
       if (custRes.ok && stickRes.ok) {
         setSavedTheme(activeThemeToPersist);
         setSavedBgColor(bgToPersist);
@@ -633,41 +700,56 @@ export const NookCustomizerPage: React.FC = () => {
         setSavedGlowIntensityPreset(glowToPersist);
         setSavedFontOverridePreset(fontToPersist);
         setSavedBgPatternPreset(patternToPersist);
-        if (!silent) showToast('Nook customized successfully!', 'success');
+        const warnings = Array.isArray(custData.css_warnings) ? custData.css_warnings : [];
+        setCssWarnings(warnings);
+        if (!silent) {
+          showToast('Nook customized successfully!', 'success');
+          if (warnings.length > 0) {
+            showToast(`CSS sandbox warning: ${warnings[0]}`, 'info');
+          }
+        }
+        return true;
       } else {
-        if (!silent) showToast('Failed to save customization', 'error');
+        if (!silent) showToast(custData.error || 'Failed to save customization', 'error');
+        return false;
       }
     } catch (e) {
       if (!silent) showToast('Error saving customization', 'error');
+      return false;
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleCommitTheme = async (targetThemeId: string, palette: ThemePalette) => {
-    setSavedTheme(targetThemeId);
+  const handleCommitTheme = async (targetThemeId: string, _palette: ThemePalette) => {
     setTheme(targetThemeId);
-    setSavedBgColor(palette.bg);
-    setSavedCardBgColor(palette.cardBg);
-    setSavedAccentColor(palette.accent);
-    setSavedTextColor(palette.text);
-    setSavedBorderColor(palette.border);
-    handleApplyPalette(palette);
     await handleSave(false, targetThemeId);
   };
 
   // Debounced Autosave Effect (Theme & Color changes require deliberate save action)
   useEffect(() => {
     if (!isInitialLoaded) return;
+    if (skipFirstAutosaveRef.current) {
+      skipFirstAutosaveRef.current = false;
+      return;
+    }
 
     setAutosaveStatus('saving');
     const timer = setTimeout(async () => {
-      await handleSave(true);
-      setAutosaveStatus('saved');
-      setTimeout(() => setAutosaveStatus('idle'), 2500);
+      const ok = await handleSave(true);
+      if (ok) {
+        setAutosaveStatus('saved');
+        if (autosaveIdleTimerRef.current) clearTimeout(autosaveIdleTimerRef.current);
+        autosaveIdleTimerRef.current = setTimeout(() => setAutosaveStatus('idle'), 2500);
+      } else {
+        setAutosaveStatus('idle');
+      }
     }, 1500);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (autosaveIdleTimerRef.current) clearTimeout(autosaveIdleTimerRef.current);
+    };
   }, [
     visibilityNook,
     steamId64, steamDisplayMode, spotifyTrackUrl, appleMusicUrl, bgMusicUrl, bgMusicTitle,
@@ -689,7 +771,7 @@ export const NookCustomizerPage: React.FC = () => {
     bgPatternPreset !== savedBgPatternPreset;
 
   const handleMusicFileUpload = async (file: File | null) => {
-    if (!file || !token) return;
+    if (!file || !user) return;
     if (file.size > 50 * 1024 * 1024) {
       showToast('Audio file is too large (max 50 MB).', 'error');
       return;
@@ -700,7 +782,7 @@ export const NookCustomizerPage: React.FC = () => {
     try {
       const res = await fetch('/api/nook/upload/music', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const rawText = await res.text();
@@ -728,13 +810,16 @@ export const NookCustomizerPage: React.FC = () => {
   };
 
   const handleAvatarFileUpload = async (file: File | null, isRecrop = false) => {
-    if (!file || !token) return;
+    if (!file || !user) return;
     const formData = new FormData();
     formData.append('avatar', file);
+    if (!isRecrop && pendingAvatarOrigRef.current) {
+      formData.append('avatar_original', pendingAvatarOrigRef.current);
+    }
     try {
       const res = await fetch(`/api/nook/upload/avatar?is_recrop=${isRecrop}`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -746,17 +831,22 @@ export const NookCustomizerPage: React.FC = () => {
       }
     } catch (e) {
       showToast('Error uploading avatar file', 'error');
+    } finally {
+      pendingAvatarOrigRef.current = null;
     }
   };
 
   const handleBannerFileUpload = async (file: File | null, isRecrop = false) => {
-    if (!file || !token) return;
+    if (!file || !user) return;
     const formData = new FormData();
     formData.append('banner', file);
+    if (!isRecrop && pendingBannerOrigRef.current) {
+      formData.append('banner_original', pendingBannerOrigRef.current);
+    }
     try {
       const res = await fetch(`/api/nook/upload/banner?is_recrop=${isRecrop}`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
         body: formData
       });
       const data = await res.json();
@@ -768,6 +858,8 @@ export const NookCustomizerPage: React.FC = () => {
       }
     } catch (e) {
       showToast('Error uploading banner file', 'error');
+    } finally {
+      pendingBannerOrigRef.current = null;
     }
   };
 
@@ -811,43 +903,46 @@ export const NookCustomizerPage: React.FC = () => {
       onClick={handleGlobalClick}
     >
       {/* Theme Animation Overlay in Customizer Live Preview */}
-      {themeAnimationsEnabled && <ThemeAnimationOverlay theme={theme} />}
+      {themeAnimationsEnabled && <ThemeAnimationOverlay theme={theme} soundsEnabled={themeSoundsEnabled} />}
 
       {/* Dedicated Visual Sticker Studio Modal */}
-      <VisualStickerStudioModal
-        isOpen={showStickerStudio}
-        onClose={() => setShowStickerStudio(false)}
-        stickers={stickers}
-        onSaveStickers={(updatedStickers) => {
-          setStickers(updatedStickers);
-          handleSave(false, undefined, updatedStickers);
-        }}
-        theme={theme}
-        bgColor={bgColor}
-        cardBgColor={cardBgColor}
-        accentColor={accentColor}
-        textColor={textColor}
-        borderColor={borderColor}
-        styleOverrides={currentStyleOverrides}
-        cardLayout={cardLayout}
-        hobbies={hobbies}
-        token={token}
-        user={user}
-        favoriteMovies={favoriteMovies}
-        favoriteBooks={favoriteBooks}
-        topFriends={topFriends}
-        nookSettings={{
-          steam_id64: steamId64,
-          steam_display_mode: steamDisplayMode,
-          bg_music_url: bgMusicUrl,
-          bg_music_title: bgMusicTitle,
-          spotify_track_url: spotifyTrackUrl,
-          apple_music_url: appleMusicUrl,
-          music_tracks_json: musicTracks,
-          card_visibility_json: cardVisibility,
-          card_titles_json: cardTitles
-        }}
-      />
+      <Suspense fallback={null}>
+        {showStickerStudio && (
+          <VisualStickerStudioModal
+            isOpen={showStickerStudio}
+            onClose={() => setShowStickerStudio(false)}
+            stickers={stickers}
+            onSaveStickers={(updatedStickers) => {
+              setStickers(updatedStickers);
+              handleSave(false, undefined, updatedStickers);
+            }}
+            theme={theme}
+            bgColor={bgColor}
+            cardBgColor={cardBgColor}
+            accentColor={accentColor}
+            textColor={textColor}
+            borderColor={borderColor}
+            styleOverrides={currentStyleOverrides}
+            cardLayout={cardLayout}
+            hobbies={hobbies}
+            user={user}
+            favoriteMovies={favoriteMovies}
+            favoriteBooks={favoriteBooks}
+            topFriends={topFriends}
+            nookSettings={{
+              steam_id64: steamId64,
+              steam_display_mode: steamDisplayMode,
+              bg_music_url: bgMusicUrl,
+              bg_music_title: bgMusicTitle,
+              spotify_track_url: spotifyTrackUrl,
+              apple_music_url: appleMusicUrl,
+              music_tracks_json: musicTracks,
+              card_visibility_json: cardVisibility,
+              card_titles_json: cardTitles
+            }}
+          />
+        )}
+      </Suspense>
 
       <div style={{ maxWidth: '900px', margin: '0 auto', position: 'relative', zIndex: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', gap: '1rem', flexWrap: 'wrap' }}>
@@ -896,9 +991,11 @@ export const NookCustomizerPage: React.FC = () => {
                       onChange={e => {
                         const f = e.target.files?.[0];
                         if (f) {
+                          pendingAvatarOrigRef.current = f;
                           setAvatarFileName(f.name);
                           setCropModal({ isOpen: true, file: f, title: 'Crop Profile Avatar Image', aspectRatio: 1, target: 'avatar', isRecrop: false });
                         }
+                        e.target.value = '';
                       }}
                       style={{ display: 'none' }}
                     />
@@ -935,9 +1032,11 @@ export const NookCustomizerPage: React.FC = () => {
                       onChange={e => {
                         const f = e.target.files?.[0];
                         if (f) {
+                          pendingBannerOrigRef.current = f;
                           setBannerFileName(f.name);
                           setCropModal({ isOpen: true, file: f, title: 'Crop Header Banner Image', aspectRatio: 3, target: 'banner', isRecrop: false });
                         }
+                        e.target.value = '';
                       }}
                       style={{ display: 'none' }}
                     />
@@ -1705,7 +1804,7 @@ export const NookCustomizerPage: React.FC = () => {
                             onChange={async (e) => {
                               const inputEl = e.target;
                               const f = inputEl.files?.[0];
-                              if (!f || !token) return;
+                              if (!f || !user) return;
                               if (f.size > 50 * 1024 * 1024) {
                                 showToast('Audio file is too large (max 50 MB).', 'error');
                                 inputEl.value = '';
@@ -1716,9 +1815,9 @@ export const NookCustomizerPage: React.FC = () => {
                               const formData = new FormData();
                               formData.append('music', f);
                               try {
-                                const res = await fetch('/api/nook/upload/music', {
+                                const res = await fetch('/api/nook/upload/music?card_only=true', {
                                   method: 'POST',
-                                  headers: { Authorization: `Bearer ${token}` },
+                                  credentials: 'same-origin',
                                   body: formData
                                 });
                                 const rawText = await res.text();
@@ -2001,6 +2100,7 @@ export const NookCustomizerPage: React.FC = () => {
                               setCsvFileName(f.name);
                               handleStoryGraphCsvUpload(f);
                             }
+                            e.target.value = '';
                           }}
                           style={{ display: 'none' }}
                         />
@@ -2278,25 +2378,36 @@ export const NookCustomizerPage: React.FC = () => {
                             type="file"
                             accept="image/*"
                             onChange={async (e) => {
-                              const f = e.target.files?.[0];
-                              if (!f || !token) return;
+                              const inputEl = e.target;
+                              const f = inputEl.files?.[0];
+                              if (!f || !user) return;
                               const formData = new FormData();
                               formData.append('sticker', f);
                               try {
                                 const res = await fetch('/api/nook/upload/sticker', {
                                   method: 'POST',
-                                  headers: { Authorization: `Bearer ${token}` },
+                                  credentials: 'same-origin',
                                   body: formData
                                 });
                                 const data = await res.json();
                                 if (res.ok) {
                                   const imageMarkdown = `\n\n![${f.name}](${data.sticker_url})\n`;
-                                  const updated = [...cardLayout];
-                                  updated[cIdx].content_markdown = (updated[cIdx].content_markdown || '') + imageMarkdown;
-                                  setCardLayout(updated);
+                                  setCardLayout(prev =>
+                                    prev.map((item, idx) =>
+                                      idx === cIdx
+                                        ? { ...item, content_markdown: (item.content_markdown || '') + imageMarkdown }
+                                        : item
+                                    )
+                                  );
                                   showToast('Photo inserted into Markdown card!', 'success');
+                                } else {
+                                  showToast(data.error || 'Failed to upload image', 'error');
                                 }
-                              } catch (err) {}
+                              } catch (err) {
+                                showToast('Error uploading image', 'error');
+                              } finally {
+                                inputEl.value = '';
+                              }
                             }}
                             style={{ display: 'none' }}
                           />
@@ -2416,6 +2527,7 @@ export const NookCustomizerPage: React.FC = () => {
                       setStickerFileName(f.name);
                       setCropModal({ isOpen: true, file: f, title: 'Crop Custom Sticker Image', aspectRatio: 1, target: 'sticker' });
                     }
+                    e.target.value = '';
                   }}
                   style={{ display: 'none' }}
                 />
@@ -2502,10 +2614,38 @@ export const NookCustomizerPage: React.FC = () => {
 
           {/* Custom CSS Editor */}
           <div className="nook-panel">
-            <div className="nook-panel-header">
-              <Code size={20} />
-              <span>Custom CSS Overrides</span>
+            <div className="nook-panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Code size={20} />
+                <span>Custom CSS Overrides</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleValidateCss}
+                disabled={isValidatingCss}
+                className="btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <Shield size={14} />
+                <span>{isValidatingCss ? 'Validating...' : 'Validate CSS'}</span>
+              </button>
             </div>
+            <p style={{ fontSize: '0.8rem', opacity: 0.78, margin: '0 0 0.65rem 0' }}>
+              Your rules are automatically AST-scoped under <code style={{ color: 'var(--accent-color)' }}>.nook-user-scope</code> so you can style your Nook freely without affecting global navigation or external URLs.
+            </p>
+            {cssWarnings.length > 0 && (
+              <div style={{ marginBottom: '0.75rem', padding: '0.65rem 0.85rem', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.45)', fontSize: '0.8rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700, color: '#fbbf24', marginBottom: '0.25rem' }}>
+                  <AlertTriangle size={14} />
+                  <span>CSS Sandbox Notes ({cssWarnings.length})</span>
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
+                  {cssWarnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <textarea
               rows={5}
               placeholder="/* Inject custom CSS rules for your Nook! */&#10;.nook-panel { border-color: #ff007f; }"
@@ -2540,7 +2680,11 @@ export const NookCustomizerPage: React.FC = () => {
             handleCustomStickerUpload(croppedFile);
           }
         }}
-        onClose={() => setCropModal({ ...cropModal, isOpen: false, file: null })}
+        onClose={() => {
+          pendingAvatarOrigRef.current = null;
+          pendingBannerOrigRef.current = null;
+          setCropModal({ ...cropModal, isOpen: false, file: null });
+        }}
       />
     </div>
   );

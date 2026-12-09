@@ -10,7 +10,8 @@ export const StarRatingDisplay: React.FC<StarRatingDisplayProps> = ({
   rating = 5,
   size = 14
 }) => {
-  const numRating = typeof rating === 'number' ? rating : parseFloat(String(rating).replace(/[^\d.]/g, '')) || 5;
+  const parsedStr = typeof rating === 'number' ? rating : parseFloat(String(rating).replace(/[^\d.]/g, ''));
+  const numRating = Number.isFinite(parsedStr) ? parsedStr : 5;
   const clamped = Math.max(0, Math.min(5, numRating));
 
   const stars = [];

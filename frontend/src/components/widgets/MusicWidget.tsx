@@ -1,5 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Music, Disc, Play, Pause, Volume2 } from 'lucide-react';
+import {
+  isSafeAudioUrl,
+  normalizeAppleMusicEmbedUrl,
+  normalizeSpotifyEmbedUrl
+} from '../../utils/urlValidation';
 
 export interface MusicTrack {
   id: string;
@@ -56,10 +61,17 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
   const [audioError, setAudioError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const activeTrack = playlist[activeTrackIndex];
-  const isAllMp3 = playlist.length > 0 && playlist.every(t => t.type === 'audio');
+  useEffect(() => {
+    if (playlist.length === 0 && activeTrackIndex !== 0) {
+      setActiveTrackIndex(0);
+    } else if (playlist.length > 0 && activeTrackIndex >= playlist.length) {
+      setActiveTrackIndex(playlist.length - 1);
+    }
+  }, [playlist.length, activeTrackIndex]);
 
-  // Detect touch device vs desktop
+  const safeIndex = playlist.length > 0 ? Math.min(activeTrackIndex, playlist.length - 1) : 0;
+  const activeTrack = playlist[safeIndex];
+
   const isTouchDevice = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
 
   // Reset time when active track changes
@@ -106,7 +118,7 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
   useEffect(() => {
     if (playlist.length === 0) return;
     const firstTrack = playlist[0];
-    if (firstTrack.type !== 'audio' || !firstTrack.autoplay) return;
+    if (firstTrack.type !== 'audio' || !firstTrack.autoplay || !isSafeAudioUrl(firstTrack.url)) return;
 
     const timer = setTimeout(() => {
       if (audioRef.current) {
@@ -115,8 +127,7 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
             setIsPlaying(true);
             setAutoplayBlocked(false);
           })
-          .catch(err => {
-            console.log('Autoplay blocked by browser policy:', err);
+          .catch(() => {
             setAutoplayBlocked(true);
           });
       }
@@ -171,50 +182,43 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
     setActiveTrackIndex(index);
   };
 
-  // Handle MP3 Track ended logic (Auto Next Play & Loop)
+  // Handle MP3 Track ended logic (Auto Next Play & Loop, supporting mixed playlists)
   const handleTrackEnded = () => {
     setCurrentTime(0);
-    if (isAllMp3 && autoNextPlay) {
-      if (activeTrackIndex < playlist.length - 1) {
-        const nextIdx = activeTrackIndex + 1;
-        setActiveTrackIndex(nextIdx);
-        setIsPlaying(true);
-        setTimeout(() => {
-          if (audioRef.current) {
-            audioRef.current.play().catch(console.error);
-          }
-        }, 100);
-      } else if (loopPlaylist && playlist.length > 0) {
-        setActiveTrackIndex(0);
-        setIsPlaying(true);
-        setTimeout(() => {
-          if (audioRef.current) {
-            audioRef.current.play().catch(console.error);
-          }
-        }, 100);
-      } else {
-        setIsPlaying(false);
-      }
+    if (!autoNextPlay || playlist.length === 0) {
+      setIsPlaying(false);
+      return;
+    }
+
+    const audioIndices = playlist
+      .map((t, idx) => (t.type === 'audio' ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    const nextIdx = audioIndices.find((idx) => idx > safeIndex);
+    if (nextIdx !== undefined) {
+      setActiveTrackIndex(nextIdx);
+      setIsPlaying(true);
+      setTimeout(() => {
+        if (audioRef.current) {
+          audioRef.current.play().catch(console.error);
+        }
+      }, 100);
+    } else if (loopPlaylist && audioIndices.length > 0) {
+      setActiveTrackIndex(audioIndices[0]);
+      setIsPlaying(true);
+      setTimeout(() => {
+        if (audioRef.current) {
+          audioRef.current.play().catch(console.error);
+        }
+      }, 100);
     } else {
       setIsPlaying(false);
     }
   };
 
-  const getSpotifyEmbedUrl = (url: string) => {
-    if (!url) return '';
-    if (url.includes('spotify.com/embed/')) return url;
-    const match = url.match(/(track|album|playlist)\/([a-zA-Z0-9]+)/);
-    if (match && match[1] && match[2]) {
-      return `https://open.spotify.com/embed/${match[1]}/${match[2]}?utm_source=generator&theme=0`;
-    }
-    return url;
-  };
-
-  const getAppleMusicEmbedUrl = (url: string) => {
-    if (!url) return '';
-    const embedUrl = url.replace('music.apple.com', 'embed.music.apple.com');
-    return embedUrl.includes('?') ? `${embedUrl}&theme=dark` : `${embedUrl}?theme=dark`;
-  };
+  const safeSpotifySrc = activeTrack?.type === 'spotify' ? normalizeSpotifyEmbedUrl(activeTrack.url) : null;
+  const safeAppleSrc = activeTrack?.type === 'apple' ? normalizeAppleMusicEmbedUrl(activeTrack.url) : null;
+  const safeAudioSrc = activeTrack?.type === 'audio' && isSafeAudioUrl(activeTrack.url) ? activeTrack.url : null;
 
   return (
     <div className="nook-panel" style={{ position: 'relative' }}>
@@ -244,11 +248,11 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
                   flexDirection: 'column',
                   gap: '0.85rem'
                 }}>
-                  {/* Top Header Row: Play/Pause Button + Title & Info */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
                     <button
                       type="button"
                       onClick={togglePlay}
+                      disabled={!safeAudioSrc}
                       style={{
                         width: '46px',
                         height: '46px',
@@ -259,7 +263,8 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
                         alignItems: 'center',
                         justifyContent: 'center',
                         border: 'none',
-                        cursor: 'pointer',
+                        cursor: safeAudioSrc ? 'pointer' : 'not-allowed',
+                        opacity: safeAudioSrc ? 1 : 0.5,
                         boxShadow: isPlaying ? '0 0 14px var(--accent-color, #6366f1)' : 'none',
                         transition: 'all 0.2s ease',
                         flexShrink: 0
@@ -286,7 +291,6 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
                     </div>
                   </div>
 
-                  {/* Interactive Progress Slider & Time Labels */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                     <div style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'center' }}>
                       <input
@@ -324,20 +328,26 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
                     </div>
                   </div>
 
-                  <audio
-                    ref={audioRef}
-                    src={activeTrack.url}
-                    preload="metadata"
-                    onTimeUpdate={handleTimeUpdate}
-                    onLoadedMetadata={handleLoadedMetadata}
-                    onDurationChange={handleLoadedMetadata}
-                    onEnded={handleTrackEnded}
-                    onError={() => {
-                      setIsPlaying(false);
-                      setAudioError('Unable to load or play this audio track.');
-                    }}
-                    style={{ display: 'none' }}
-                  />
+                  {safeAudioSrc ? (
+                    <audio
+                      ref={audioRef}
+                      src={safeAudioSrc}
+                      preload="metadata"
+                      onTimeUpdate={handleTimeUpdate}
+                      onLoadedMetadata={handleLoadedMetadata}
+                      onDurationChange={handleLoadedMetadata}
+                      onEnded={handleTrackEnded}
+                      onError={() => {
+                        setIsPlaying(false);
+                        setAudioError('Unable to load or play this audio track.');
+                      }}
+                      style={{ display: 'none' }}
+                    />
+                  ) : (
+                    <div style={{ fontSize: '0.75rem', color: '#f87171', fontWeight: 600 }}>
+                      Invalid or disallowed audio track URL.
+                    </div>
+                  )}
                   {audioError && (
                     <div style={{ marginTop: '0.45rem', fontSize: '0.75rem', color: '#f87171', fontWeight: 600 }}>
                       {audioError}
@@ -376,34 +386,50 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
               )}
 
               {activeTrack.type === 'spotify' && (
-                <div style={{ borderRadius: '12px', overflow: 'hidden' }}>
-                  <iframe
-                    key={activeTrack.url}
-                    title="Spotify Track"
-                    src={getSpotifyEmbedUrl(activeTrack.url)}
-                    width="100%"
-                    height="152"
-                    frameBorder="0"
-                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                    loading="lazy"
-                    style={{ borderRadius: '12px', border: 'none' }}
-                  />
-                </div>
+                safeSpotifySrc ? (
+                  <div style={{ borderRadius: '12px', overflow: 'hidden' }}>
+                    <iframe
+                      key={safeSpotifySrc}
+                      title="Spotify Track"
+                      src={safeSpotifySrc}
+                      width="100%"
+                      height="152"
+                      frameBorder="0"
+                      allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                      sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      loading="lazy"
+                      style={{ borderRadius: '12px', border: 'none' }}
+                    />
+                  </div>
+                ) : (
+                  <div style={{ padding: '0.85rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)', fontSize: '0.8rem', color: '#fca5a5' }}>
+                    Unsupported or invalid Spotify embed URL.
+                  </div>
+                )
               )}
 
               {activeTrack.type === 'apple' && (
-                <div style={{ borderRadius: '12px', overflow: 'hidden' }}>
-                  <iframe
-                    title="Apple Music Track"
-                    src={getAppleMusicEmbedUrl(activeTrack.url)}
-                    width="100%"
-                    height="175"
-                    frameBorder="0"
-                    allow="autoplay *; encrypted-media *; fullscreen *"
-                    sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-top-navigation-by-user-activation"
-                    style={{ borderRadius: '12px', border: 'none' }}
-                  />
-                </div>
+                safeAppleSrc ? (
+                  <div style={{ borderRadius: '12px', overflow: 'hidden' }}>
+                    <iframe
+                      key={safeAppleSrc}
+                      title="Apple Music Track"
+                      src={safeAppleSrc}
+                      width="100%"
+                      height="175"
+                      frameBorder="0"
+                      allow="autoplay *; encrypted-media *; fullscreen *"
+                      sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-top-navigation-by-user-activation"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      style={{ borderRadius: '12px', border: 'none' }}
+                    />
+                  </div>
+                ) : (
+                  <div style={{ padding: '0.85rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)', fontSize: '0.8rem', color: '#fca5a5' }}>
+                    Unsupported or invalid Apple Music embed URL.
+                  </div>
+                )
               )}
             </div>
           )}
@@ -448,7 +474,6 @@ export const MusicWidget: React.FC<MusicWidgetProps> = ({
         </div>
       )}
 
-      {/* Floating Browser Unmute Toast Banner */}
       {autoplayBlocked && (
         <div
           onClick={() => {
