@@ -50,7 +50,7 @@ Visit `http://localhost:4000` to run the Out-Of-The-Box Experience (OOBE) Setup 
 All persistent user data (`webnook.db`, `.jwt_secret`, custom branding logos, backups, avatars, banners, stickers, audio tracks, and group icons) resides in `/app/backend/data` and `/app/backend/uploads`.
 
 1. *(Recommended)* Create a downloadable backup first via **Admin → Config → Create Immediate Backup**.
-2. *(Upgrading from v3.4.0 or earlier root containers)* WebNook v3.5.0 runs inside Docker as the unprivileged `node` user (`uid 1000` / `gid 1000`). Ensure existing volume files are writable before booting:
+2. *(Upgrading from v3.4.0 or earlier root containers)* WebNook v3.5.0+ runs inside Docker as the unprivileged `node` user (`uid 1000` / `gid 1000`). Ensure existing volume files are writable before booting:
    ```bash
    docker compose run --rm --user root webnook chown -R 1000:1000 /app/backend/data /app/backend/uploads
    ```

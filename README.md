@@ -5,7 +5,7 @@
 <h1 align="center">WebNook</h1>
 
 <p align="center">
-  <strong>A modern, customizable, self-hosted social platform for friend groups — inspired by classic MySpace.</strong>
+  <strong>A modern, customizable, self-hosted social platform for friend groups — inspired by classic personal web spaces.</strong>
 </p>
 
 ---
@@ -14,7 +14,7 @@
 
 **WebNook** brings back personal expression, cozy vibes, and complete data ownership to social networking. Designed specifically for friend groups and self-hosters, WebNook lets every member craft their own personal space (**"Nook"**) at `your-domain.com/nook/username`.
 
-Featuring **23 handcrafted themes** (**Win9X Classic**, **Cyberpunk Y2K**, **Synthwave Neon**, **Frutiger Aero**, **Cozy Cat Café**, **Fluffy Cloud Dream**, **8-Bit Pixel Arcade**, **Magical Girl Kawaii**, **Fluent OS**, **Gamer Dark**, **Liquid Crystal Glass**, **Material You Expressive**, seasonal editions, and more), full **5-channel palette + Style & Pop overrides**, toggleable **Web Audio API theme sound effects** & **ambient micro-animations**, an **AST-sandboxed Custom CSS engine**, a **Dual-Anchor Visual Sticker Studio**, **Friend Bulletins & Home Activity Feed**, a **Personal Media Library with storage quotas**, **lossy quality-82 WebP & MP3 FFmpeg transcoding**, **real-time SSE messaging**, **Invite-Only Registration Codes**, hardware **Passkey / TOTP 2FA** & **HttpOnly session revocation**, and dynamic **Terms & Conditions and Privacy Policy** acceptance gates.
+Featuring **34 handcrafted themes** (11 brand-new themes + 22 visually/sonically upgraded themes alongside the preserved **Win9X Classic**), **33 discoverable hidden interactive Easter Eggs**, full **5-channel palette + Style & Pop overrides**, toggleable **Web Audio API theme sound effects** & **ambient micro-animations**, an **AST-sandboxed Custom CSS engine**, a **Dual-Anchor Visual Sticker Studio**, **Friend Bulletins & Home Activity Feed**, a **Personal Media Library with storage quotas**, **lossy quality-82 WebP & MP3 FFmpeg transcoding**, **real-time SSE messaging**, **Invite-Only Registration Codes**, hardware **Passkey / TOTP 2FA** & **HttpOnly session revocation**, and dynamic **Terms & Conditions and Privacy Policy** acceptance gates.
 
 ---
 
@@ -22,12 +22,12 @@ Featuring **23 handcrafted themes** (**Win9X Classic**, **Cyberpunk Y2K**, **Syn
 
 | Category | Highlights |
 | :--- | :--- |
-| **🎨 23 Themes, Style Overrides & AST CSS Sandbox** | 23 themes across 5 shelves, 5-channel custom color pickers, Style & Pop overrides, plus `css-tree` AST-scoped `.nook-user-scope` custom CSS supporting safe CSS variables with a live **Validate CSS** checker. |
+| **🎨 34 Themes, Style Overrides & AST CSS Sandbox** | 34 themes across 5 shelves, 5-channel custom color pickers, Style & Pop overrides, plus `css-tree` AST-scoped `.nook-user-scope` custom CSS supporting safe CSS variables with a live **Validate CSS** checker. |
 | **🖼️ Dual-Anchor Visual Sticker Studio** | Lazy-loaded interactive drag/scale/rotate studio with card-pinned and free-canvas modes, Desktop/Tablet/Mobile previews, Undo/Redo, custom uploads, and responsive pixel stability. |
-| **🔊 Theme Sound FX & Ambient Overlays** | Web Audio API sound synthesizer (Win95 clicks, arcade bleeps, cat purrs, chimes) and non-blocking ambient overlays across all 23 themes with `prefers-reduced-motion` support. |
+| **🔊 Theme Sound FX, Overlays & Easter Eggs** | Custom synthesized Web Audio API sound effects (click, Guestbook sign, and celebration cues across paper clicks, CRT beeps, kalimba plucks, underwater bloops, guzheng plucks, cat purrs, chimes) plus non-blocking ambient overlays and **33 discoverable corner Easter Egg charms** across all non-Win9X themes (preserving **Win9X Classic** intact) with `prefers-reduced-motion` support. |
 | **🎵 Audio & Media Library with Quotas** | Built-in `ffmpeg` quality-82 WebP image optimization and MP3 audio transcoding with HTTP byte-range streaming, per-user storage quotas (`/media`), in-use reference tracking, and admin orphan cleanup. |
 | **💬 Real-Time Messaging (SSE) & Bug Reports** | Real-time SSE-pushed (`/api/events`) DMs and group chats with cursor pagination (`before_id`/`after_id`), cropped icons, markdown, reactions, threaded replies, and strictly isolated Bug Reports threads. |
-| **📢 Friend Bulletins & Home Activity Feed** | Optional MySpace-style expiring Friend Bulletins (`/bulletins`) and a unified Home Activity Feed surfacing status updates, Nook edits, and circle announcements. |
+| **📢 Friend Bulletins & Home Activity Feed** | Optional retro-style expiring Friend Bulletins (`/bulletins`) and a unified Home Activity Feed surfacing status updates, Nook edits, and circle announcements. |
 | **🎬 Movies, Books & Steam Showcases** | Search films & series (TMDB), look up books (Open Library) or import StoryGraph `.csv` libraries, and display live Steam game showcases with exclusion filters. |
 | **🤝 Social Mechanics & Invite-Only Mode** | Asymmetric per-user Top Friends grids (`⭐ Favorited You`), friend requests with outgoing cancellation, themed Guestbooks, and optional admin-managed Invite Codes (single-use or unlimited). |
 | **📜 Dynamic Legal Policies & Gate** | Per-instance dynamically generated Terms & Conditions (`/terms`) and Privacy Policy (`/privacy`) enforced on registration and policy version bumps. |
@@ -92,7 +92,7 @@ docker compose up -d
 
 > [!NOTE]
 > Upgrading automatically runs SQLite migrations (`schema_migrations` up to v16), preserving all existing users, Nooks, stickers, and settings.
-> If upgrading from an older **v3.4.0 or earlier** root container, WebNook v3.5.0 runs as the unprivileged `node` user (`uid 1000` / `gid 1000`). Run a one-time ownership fix if your persistent volumes contain `root`-owned files:
+> If upgrading from an older **v3.4.0 or earlier** root container, WebNook v3.5.0+ runs as the unprivileged `node` user (`uid 1000` / `gid 1000`). Run a one-time ownership fix if your persistent volumes contain `root`-owned files:
 > ```bash
 > docker compose run --rm --user root webnook chown -R 1000:1000 /app/backend/data /app/backend/uploads
 > ```
@@ -121,7 +121,7 @@ Access WebNook at `http://localhost:4000` to complete the initial OOBE Setup Wiz
 Detailed guides are available in the [`docs/`](docs/) directory (and mirrored to the GitHub Wiki):
 
 - [Installation & Upgrading](docs/Installation-and-Upgrading.md) — Docker Compose, bare-metal setup, SSL, and safe version upgrades
-- [Themes & Customization](docs/Themes-and-Customization.md) — 23 themes, 5-channel palettes, Style & Pop overrides, and custom CSS
+- [Themes & Customization](docs/Themes-and-Customization.md) — 34 themes, 5-channel palettes, Style & Pop overrides, interactive Easter Eggs, and custom CSS
 - [Visual Sticker Studio](docs/Visual-Sticker-Studio.md) — Dual-anchor pinning (`card` vs `container`), viewport testing, and shortcuts
 - [Legal Policies & Compliance](docs/Legal-Policies-and-Compliance.md) — Dynamic Terms & Privacy configuration, addenda, and policy versioning
 - [Security & Authentication](docs/Security-and-Authentication.md) — Passkeys, TOTP 2FA, Password Resets, SMTP setup, and sanitization protections

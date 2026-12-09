@@ -22,60 +22,82 @@ import { win11Theme } from './definitions/win11';
 import { discordTheme } from './definitions/discord';
 import { liquidGlassTheme } from './definitions/liquidGlass';
 import { materialExpressiveTheme } from './definitions/materialExpressive';
+import { nordicPaperTheme } from './definitions/nordicPaper';
+import { obsidianGoldTheme } from './definitions/obsidianGold';
+import { crtTerminalTheme } from './definitions/crtTerminal';
+import { vaporMallTheme } from './definitions/vaporMall';
+import { botanicalGreenhouseTheme } from './definitions/botanicalGreenhouse';
+import { cottageBakeryTheme } from './definitions/cottageBakery';
+import { deepSpaceTheme } from './definitions/deepSpace';
+import { bioluminescentAbyssTheme } from './definitions/bioluminescentAbyss';
+import { valentinesTheme } from './definitions/valentines';
+import { lunarNewYearTheme } from './definitions/lunarNewYear';
+import { newYearFireworksTheme } from './definitions/newYearFireworks';
 
 export const THEME_CATEGORIES: CategoryInfo[] = [
   {
     id: 'general',
     label: 'General',
     icon: '✨',
-    description: 'Clean, modern, liquid glass & Material UI baseline styles'
+    description: 'Clean glass, Nordic editorial paper, Art Deco noir, & Material UI baselines'
   },
   {
     id: 'retro',
     label: 'Retro',
     icon: '📼',
-    description: 'Nostalgic 90s OS desktops, Windows 11 glass, 8-bit arcade pixels & aero glass'
+    description: '90s OS desktops, phosphor CRT terminals, VHS mallwave, arcade pixels & aero glass'
   },
   {
     id: 'cute_cozy',
     label: 'Cute & Cozy',
     icon: '🐾',
-    description: 'Warm peach cafes, fluffy clouds, magical girl sparkles & coffees'
+    description: 'Cat cafes, botanical greenhouses, strawberry bakeries, fluffy clouds & magical kawaii'
   },
   {
     id: 'futuristic',
     label: 'Futuristic',
     icon: '⚡',
-    description: 'High-voltage neon, cyberpunk grids & synthwave vibes'
+    description: 'Cyberpunk neon grids, synthwave outrun, orbital starfields & bioluminescent abyss'
   },
   {
     id: 'seasonal',
     label: 'Seasonal',
     icon: '❄️',
-    description: 'Christmas, Hanukkah, Halloween, Spring, Summer, Fall & Winter presets'
+    description: 'Valentine, Lunar New Year, Midnight Fireworks, Christmas, Hanukkah, Halloween & 4 seasons'
   }
 ];
 
 export const ALL_THEMES: ThemeDefinition[] = [
   glassmorphismTheme,
+  nordicPaperTheme,
+  obsidianGoldTheme,
   win9xTheme,
   win11Theme,
   discordTheme,
   liquidGlassTheme,
   materialExpressiveTheme,
   frutigerAeroTheme,
+  crtTerminalTheme,
+  vaporMallTheme,
   catCafeTheme,
   cloudDreamTheme,
+  botanicalGreenhouseTheme,
+  cottageBakeryTheme,
   pixelArcadeTheme,
   magicalGirlTheme,
   synthwaveTheme,
   cyberpunkTheme,
+  deepSpaceTheme,
+  bioluminescentAbyssTheme,
   pastelTheme,
   coffeeTheme,
   velvetTheme,
   seasonalWinterTheme,
   christmasTheme,
   hanukkahTheme,
+  valentinesTheme,
+  lunarNewYearTheme,
+  newYearFireworksTheme,
   halloweenTheme,
   springTheme,
   summerTheme,

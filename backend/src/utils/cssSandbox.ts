@@ -428,7 +428,7 @@ function sanitizeAtrule(atrule: csstree.Atrule, warnings: Set<string>): boolean 
 /**
  * AST-parses, filters, and scopes user custom CSS under `.nook-user-scope` using css-tree.
  * Neutralizes @import / escape bypasses, unsafe url(...) schemes, legacy script expressions,
- * and `position: fixed` overlays while preserving legitimate MySpace-style Nook styling.
+ * and `position: fixed` overlays while preserving expressive custom Nook styling.
  */
 export function sandboxCustomCss(rawCss: string): { css: string; warnings: string[] } {
   if (!rawCss || typeof rawCss !== 'string') {

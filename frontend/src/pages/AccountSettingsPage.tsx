@@ -1568,7 +1568,7 @@ export const AccountSettingsPage: React.FC = () => {
                   <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: 'var(--accent-color)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <span>{brandAppName}</span>
                     <span style={{ fontSize: '0.75rem', padding: '0.15rem 0.55rem', borderRadius: '12px', background: 'var(--accent-color)', color: '#fff', fontWeight: 700 }}>
-                      {aboutInfo?.currentVersion || 'v3.5.0'}
+                      {aboutInfo?.currentVersion || 'v3.6.0'}
                     </span>
                   </h3>
                   <div style={{ fontSize: '0.78rem', opacity: 0.7, marginTop: '2px' }}>Powered by WebNook • Cozy Social Spaces</div>
@@ -1603,7 +1603,7 @@ export const AccountSettingsPage: React.FC = () => {
                       <span>Current Release</span>
                     </div>
                     <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent-color)' }}>
-                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.5.0'}
+                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.6.0'}
                     </div>
                   </div>
                 </div>
@@ -1615,7 +1615,7 @@ export const AccountSettingsPage: React.FC = () => {
                     <span>Latest Release Notes & Features:</span>
                   </div>
                   <p style={{ fontSize: '0.83rem', lineHeight: 1.5, opacity: 0.9, margin: 0, whiteSpace: 'pre-wrap' }}>
-                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.5.0 delivers AST-sandboxed custom CSS, hardened HttpOnly session revocation, real-time SSE messaging, invite-only registration, Friend Bulletins, Home Activity Feed, Personal Media Library quotas, lossy WebP media optimization, and non-root Docker hardening.'}
+                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.6.0 delivers 34 handcrafted themes (11 new + 22 upgraded non-Win9X themes), unique per-theme Web Audio FX & ambient overlays, 33 discoverable interactive Easter Eggs, AST-sandboxed custom CSS, hardened HttpOnly session revocation, real-time SSE messaging, invite-only registration, Friend Bulletins, Home Activity Feed, and Personal Media Library.'}
                   </p>
                 </div>
 

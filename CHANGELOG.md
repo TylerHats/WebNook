@@ -2,6 +2,21 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [3.6.0] - 2026-12-09
+
+### New Themes (34 Total Across 5 Shelves)
+- **11 Brand-New Handcrafted Themes:** Added **Nordic Editorial** (`nordic-paper`), **Art Deco Noir** (`obsidian-gold`), **Phosphor Terminal** (`crt-terminal`), **90s VHS Mallwave** (`vapor-mall`), **Mossy Greenhouse** (`botanical-greenhouse`), **Strawberry Bakery** (`cottage-bakery`), **Orbital Nebula** (`deep-space`), **Bioluminescent Reef** (`bioluminescent-abyss`), **Velvet Valentine** (`valentines`), **Lunar Lantern Festival** (`lunar-new-year`), and **Midnight Fireworks** (`new-year-fireworks`) with dedicated CSS stylesheets, curated palettes, typography, Web Audio FX, and ambient particle/SVG overlays.
+
+### Existing Theme Overhaul & 33 Interactive Easter Eggs
+- **Visual & Ambient Overhaul (22 Non-Win9X Themes):** Audited and upgraded card shapes, border treatments, headers, and accent styling across all 22 existing non-Win9X themes while preserving **Win9X Classic** (`win98`/`win9x`) completely intact. Added richer non-blocking ambient layers including Northern Lights aurora ribbons (`seasonal-winter`), twinkling fairy lights (`christmas`), a flickering 9-branch Menorah (`hanukkah`), espresso steam curls (`coffee`), refractive optical lens orbs (`liquid-glass`), ocean wave crest (`summer`), Mica bloom (`win11`), and striped Outrun sun (`synthwave`).
+- **Per-Theme Click, Guestbook & Celebration Audio FX:** Expanded `themeSoundEngine.ts` with unique Web Audio synthesis tailored to clicks, Guestbook signs, and Easter Egg discoveries across all non-Win9X themes.
+- **33 Discoverable Interactive Easter Eggs:** Added hidden corner interactive charms across all 33 non-Win9X themes (`ThemeAnimationOverlay.tsx`) triggering cycling messages, celebratory burst fountains, custom Web Audio cues, and theme-specific animations (respecting `prefers-reduced-motion` and sound/animation toggles).
+
+### Brand & Copy Cleanup
+- **Third-Party Trademark Removal:** Removed all third-party social network trademark references across UI pages (`BulletinsPage.tsx`), HTML metadata (`index.html`), package manifests (`package.json`), backend comments (`migrations.ts`, `cssSandbox.ts`), and documentation (`README.md`, `DOCKERHUB.md`, `CHANGELOG.md`).
+
+---
+
 ## [3.5.0] - 2026-12-09
 
 ### Security Hardening
@@ -25,7 +40,7 @@ All notable changes to WebNook are documented in this file.
 ### New Features
 - **Optional Invite-Only Registration & Invite Codes:** Admin toggle to gate signups behind single-use, usage-capped, or unlimited (`max_uses: 0`) expiring invite codes.
 - **AST CSS Sandbox & Live Validator:** Live **Validate CSS** button in Nook Customizer showing security notes alongside automatic `.nook-user-scope` isolation.
-- **Friend Bulletins & Home Activity Feed:** Enablable MySpace-style Friend Bulletins (`/bulletins`) with expiration windows and a real-time Home Activity Feed.
+- **Friend Bulletins & Home Activity Feed:** Enablable retro-style Friend Bulletins (`/bulletins`) with expiration windows and a real-time Home Activity Feed.
 - **Personal Media Library, Quotas & Orphan Cleanup:** Dedicated `/media` dashboard showing usage status (`in_use` across stickers, layouts, widgets, groups, and `custom_css`), per-user MB quotas, and admin orphan cleanup.
 
 ### Upgrade Notes

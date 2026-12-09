@@ -583,7 +583,7 @@ const migrations: Migration[] = [
         console.warn('[Migration v15] Partial upload backfill warning:', backfillErr);
       }
 
-      // 6. Classic MySpace Bulletins & Home Activity Feed tables
+      // 6. Classic Friend Bulletins & Home Activity Feed tables
       await execute(`
         CREATE TABLE IF NOT EXISTS bulletins (
           id INTEGER PRIMARY KEY AUTOINCREMENT,

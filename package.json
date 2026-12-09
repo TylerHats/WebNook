@@ -1,7 +1,7 @@
 {
   "name": "webnook",
-  "version": "3.5.0",
-  "description": "A friend-group centric, customizable self-hosted social media platform inspired by MySpace.",
+  "version": "3.6.0",
+  "description": "A friend-group centric, customizable self-hosted social media platform inspired by classic personal web spaces.",
   "private": true,
   "scripts": {
     "setup": "npm run setup:backend && npm run setup:frontend",

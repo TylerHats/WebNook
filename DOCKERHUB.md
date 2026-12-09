@@ -1,6 +1,6 @@
 # 🏡 WebNook
 
-> **A modern, cozy, customizable, self-hosted social networking platform for friend groups — inspired by classic MySpace.**
+> **A modern, cozy, customizable, self-hosted social networking platform for friend groups — inspired by classic personal web spaces.**
 
 [![Docker Pulls](https://img.shields.io/docker/pulls/tylerhats/webnook.svg)](https://hub.docker.com/r/tylerhats/webnook)
 [![Docker Image Size](https://img.shields.io/docker/image-size/tylerhats/webnook/latest)](https://hub.docker.com/r/tylerhats/webnook)
@@ -10,12 +10,12 @@ WebNook brings back personal expression, cozy vibes, and complete privacy to soc
 
 ---
 
-## ✨ What's Included in v3.5.0
+## ✨ What's Included in v3.6.0
 
-- 🎨 **23 Handcrafted Themes, Style Overrides & AST CSS Sandbox**: Full theme engine with 5 custom colors, corner shapes, glass blur, neon glow, background patterns, custom typography, plus `css-tree` AST-scoped `.nook-user-scope` custom CSS supporting safe CSS variables and live validation.
+- 🎨 **34 Handcrafted Themes, Interactive Easter Eggs & AST CSS Sandbox**: 11 brand-new themes plus 22 visually and sonically upgraded non-Win9X themes (with **Win9X Classic** preserved intact), dedicated click/guestbook/celebration Web Audio FX, ambient overlays, **33 discoverable hidden corner Easter Egg charms**, 5 custom color pickers, corner shapes, glass blur, glow, patterns, typography, plus `css-tree` AST-scoped `.nook-user-scope` custom CSS and live validation.
 - 🖼️ **Dual-Anchor Visual Sticker Studio**: Lazy-loaded interactive drag/scale/rotate studio with card-pinned and free-canvas modes, Desktop/Tablet/Mobile preview switching, Undo/Redo, and responsive scaling across viewports.
 - 🎵 **Optimized Media & Personal Media Library (`ffmpeg` Included)**: Quality-82 WebP image optimization, stereo MP3 audio transcoding with HTTP byte-range streaming, a dedicated `/media` library with per-user MB quotas, in-use tracking across Nooks/CSS/widgets, and admin orphan cleanup.
-- 📢 **Friend Bulletins, Home Activity Feed & Invite-Only Mode**: Enable MySpace-style expiring Friend Bulletins, a unified Home Activity Feed, and single-use or unlimited (`max_uses = 0`) invite codes for private friend circles.
+- 📢 **Friend Bulletins, Home Activity Feed & Invite-Only Mode**: Enable retro-style expiring Friend Bulletins, a unified Home Activity Feed, and single-use or unlimited (`max_uses = 0`) invite codes for private friend circles.
 - 💬 **Real-Time Messaging (SSE) & Isolated Bug Reports**: Server-Sent Events (`/api/events`) with cursor pagination (`before_id`/`after_id`), cropped icons, markdown, emoji reactions, threaded replies, and isolated private bug reports.
 - 🔐 **Hardened Auth, Sessions & Non-Root Multi-Arch Images**: `HttpOnly` cookie sessions with active device management and instant SSE disconnect on revocation, Origin/Referer CSRF enforcement, global App CSP, Passkeys & dual-factor TOTP disable, fail-closed `/uploads/*` ACLs, atomic live DB restore, and non-root (`uid 1000`) multi-arch images (`linux/amd64` + `linux/arm64`).
 

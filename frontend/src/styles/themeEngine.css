@@ -174,9 +174,29 @@ input, textarea, select {
   background-attachment: fixed;
 }
 
+.theme-glassmorphism .nook-panel {
+  border-top: 1px solid rgba(255, 255, 255, 0.28);
+  transition: transform 0.22s ease, box-shadow 0.25s ease, border-color 0.22s ease;
+}
+
+.theme-glassmorphism .nook-panel:hover {
+  border-color: rgba(129, 140, 248, 0.45);
+  box-shadow: 0 18px 46px rgba(15, 23, 42, 0.55), 0 0 22px rgba(129, 140, 248, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
 .theme-glassmorphism .nook-panel-header {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(90deg, rgba(129, 140, 248, 0.14) 0%, rgba(56, 189, 248, 0.06) 65%, transparent);
+  padding: 0.5rem 0.85rem;
+  border-radius: calc(var(--border-radius-main) - 6px);
   text-shadow: 0 0 14px rgba(129, 140, 248, 0.35);
+}
+
+.theme-glassmorphism .nook-panel-header::after {
+  content: '✦';
+  margin-left: auto;
+  font-size: 0.9rem;
+  opacity: 0.72;
 }
 
 /* ========================================================
@@ -442,14 +462,24 @@ input, textarea, select {
   border-width: 2px;
 }
 
+.theme-frutiger-aero .nook-panel:hover {
+  box-shadow: 0 16px 38px rgba(2, 132, 199, 0.36), 0 0 20px rgba(52, 211, 153, 0.22), inset 0 2px 4px rgba(255, 255, 255, 0.98);
+}
+
 .theme-frutiger-aero .nook-panel-header {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.75) 0%, rgba(186, 230, 253, 0.55) 50%, rgba(125, 211, 252, 0.5) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(224, 242, 254, 0.68) 49%, rgba(125, 211, 252, 0.56) 51%, rgba(186, 230, 253, 0.72) 100%);
   color: #0c3b75;
   padding: 0.55rem 0.9rem;
   border-radius: calc(var(--border-radius-main) - 4px);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.94);
   box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(2, 132, 199, 0.15);
   font-weight: 800;
+}
+
+.theme-frutiger-aero .nook-panel-header::after {
+  content: '🫧';
+  margin-left: auto;
+  font-size: 0.95rem;
 }
 
 .theme-frutiger-aero .btn-primary {
@@ -521,8 +551,16 @@ input, textarea, select {
   letter-spacing: 1.2px;
   text-transform: uppercase;
   border-bottom: 1px solid var(--border-color);
-  background: linear-gradient(90deg, rgba(255, 0, 127, 0.18), transparent 80%);
+  background: linear-gradient(90deg, rgba(255, 0, 127, 0.2), transparent 80%);
   padding: 0.45rem 0.75rem;
+}
+
+.theme-cyberpunk .nook-panel-header::after {
+  content: '[NET_77]';
+  margin-left: auto;
+  font-size: 0.68rem;
+  color: #ffe600;
+  opacity: 0.78;
 }
 
 .theme-cyberpunk .btn-primary {
@@ -566,17 +604,26 @@ input, textarea, select {
 
 .theme-synthwave .nook-panel {
   border-width: 1.5px;
-  border-top: 2px solid #00f5d4;
+  border-top: 3px solid #00f5d4;
+  border-bottom: 2px solid #f97316;
 }
 
 .theme-synthwave .nook-panel-header {
-  background: linear-gradient(90deg, rgba(255, 42, 133, 0.32), rgba(245, 158, 11, 0.18), transparent);
+  background: linear-gradient(90deg, rgba(255, 42, 133, 0.34), rgba(245, 158, 11, 0.22), transparent);
   color: #00f5d4;
   border-bottom: 1px solid var(--border-color);
   padding: 0.5rem 0.85rem;
   border-radius: calc(var(--border-radius-main) - 4px) calc(var(--border-radius-main) - 4px) 0 0;
   text-shadow: 0 0 10px rgba(0, 245, 212, 0.5);
   letter-spacing: 0.6px;
+}
+
+.theme-synthwave .nook-panel-header::after {
+  content: '▶ 80s';
+  margin-left: auto;
+  font-size: 0.7rem;
+  color: #fb923c;
+  opacity: 0.85;
 }
 
 .theme-synthwave .btn-primary {
@@ -601,7 +648,7 @@ input, textarea, select {
   --border-radius-btn: 16px;
   --font-family-main: 'Fredoka', 'Outfit', sans-serif;
   --backdrop-blur: blur(8px);
-  --box-shadow: 0 10px 26px rgba(236, 72, 153, 0.16), 0 3px 0 #fbcfe8;
+  --box-shadow: 0 10px 26px rgba(236, 72, 153, 0.16), 5px 5px 0px #fbcfe8;
   background-image:
     radial-gradient(circle at 18% 20%, rgba(167, 243, 208, 0.45), transparent 45%),
     radial-gradient(circle at 82% 25%, rgba(251, 207, 232, 0.55), transparent 45%),
@@ -619,6 +666,13 @@ input, textarea, select {
   border-bottom: 2px dashed var(--border-color);
   padding: 0.55rem 0.9rem;
   border-radius: 14px;
+}
+
+.theme-pastel .nook-panel-header::after {
+  content: '♡';
+  margin-left: auto;
+  font-size: 1rem;
+  opacity: 0.8;
 }
 
 .theme-pastel .btn-primary {
@@ -657,15 +711,23 @@ input, textarea, select {
 }
 
 .theme-coffee .nook-panel {
-  border-width: 1.5px;
+  border-style: double;
+  border-width: 3px;
 }
 
 .theme-coffee .nook-panel-header {
   color: #fbbf24;
   border-bottom: 2px solid rgba(217, 119, 6, 0.45);
-  background: linear-gradient(90deg, rgba(146, 64, 14, 0.32), transparent);
+  background: linear-gradient(90deg, rgba(146, 64, 14, 0.35), transparent);
   padding: 0.45rem 0.75rem;
   border-radius: 8px;
+}
+
+.theme-coffee .nook-panel-header::after {
+  content: '☕';
+  margin-left: auto;
+  font-size: 0.95rem;
+  opacity: 0.85;
 }
 
 .theme-coffee .btn-primary {
@@ -689,7 +751,7 @@ input, textarea, select {
   --border-radius-btn: 10px;
   --font-family-main: 'Playfair Display', 'Outfit', serif;
   --backdrop-blur: blur(12px);
-  --box-shadow: 0 14px 36px rgba(88, 28, 135, 0.45), inset 0 1px 0 rgba(216, 180, 254, 0.2);
+  --box-shadow: 0 14px 36px rgba(88, 28, 135, 0.45), inset 0 0 0 1px rgba(250, 204, 21, 0.26);
   background-image:
     radial-gradient(circle at 50% 0%, rgba(168, 85, 247, 0.26), transparent 52%),
     radial-gradient(circle at 15% 80%, rgba(236, 72, 153, 0.14), transparent 45%);
@@ -698,10 +760,18 @@ input, textarea, select {
 
 .theme-velvet .nook-panel-header {
   color: #e9d5ff;
-  border-bottom: 1px solid rgba(234, 179, 8, 0.4);
-  background: linear-gradient(90deg, rgba(126, 34, 206, 0.28), transparent);
+  border-bottom: 1px solid rgba(234, 179, 8, 0.45);
+  background: linear-gradient(90deg, rgba(126, 34, 206, 0.32), transparent);
   padding: 0.45rem 0.75rem;
   border-radius: 8px;
+}
+
+.theme-velvet .nook-panel-header::after {
+  content: '☽';
+  margin-left: auto;
+  color: #fde68a;
+  font-size: 1rem;
+  opacity: 0.85;
 }
 
 .theme-velvet .btn-primary {
@@ -753,6 +823,10 @@ input, textarea, select {
   border-style: dashed;
 }
 
+.theme-cat-cafe .nook-panel:hover {
+  box-shadow: 0 14px 30px rgba(244, 63, 94, 0.22), 0 0 0 3px rgba(251, 207, 232, 0.55);
+}
+
 .theme-cat-cafe .nook-panel-header {
   color: var(--accent-color);
   border-bottom: 2px dashed var(--border-color);
@@ -793,7 +867,7 @@ input, textarea, select {
   --accent-color: #0284c7;
   --accent-hover: #0369a1;
   --border-color: #7dd3fc;
-  --border-radius-main: 26px;
+  --border-radius-main: 30px;
   --border-radius-btn: 999px;
   --font-family-main: 'Fredoka', 'Outfit', sans-serif;
   --backdrop-blur: blur(12px);
@@ -811,10 +885,20 @@ input, textarea, select {
   border-width: 2px;
 }
 
+.theme-cloud-dream .nook-panel:hover {
+  box-shadow: 0 18px 42px rgba(56, 189, 248, 0.42), 0 0 20px rgba(255, 255, 255, 0.45), inset 0 2px 6px #ffffff;
+}
+
 .theme-cloud-dream .nook-panel-header {
   color: var(--accent-color);
   border-bottom: 2px solid #e0f2fe;
   animation: cloudDrift 3.5s ease-in-out infinite;
+}
+
+.theme-cloud-dream .nook-panel-header::after {
+  content: '☁️';
+  margin-left: auto;
+  font-size: 0.95rem;
 }
 
 .theme-cloud-dream .btn-primary {
@@ -846,8 +930,9 @@ input, textarea, select {
   --border-radius-btn: 0px;
   --font-family-main: 'VT323', 'JetBrains Mono', monospace;
   --backdrop-blur: none;
-  --box-shadow: 4px 4px 0px #00ffcc, -2px -2px 0px #ff007f;
+  --box-shadow: 4px 4px 0px #00ffcc, -3px -3px 0px #ff007f;
   background-image:
+    repeating-linear-gradient(0deg, rgba(0, 255, 204, 0.03) 0px, rgba(0, 255, 204, 0.03) 1px, transparent 1px, transparent 3px),
     radial-gradient(circle at 20% 25%, rgba(255, 0, 127, 0.16), transparent 40%),
     radial-gradient(circle at 80% 70%, rgba(0, 255, 204, 0.14), transparent 45%);
   background-attachment: fixed;
@@ -864,6 +949,13 @@ input, textarea, select {
   border-bottom: 3px solid var(--border-color);
   text-transform: uppercase;
   letter-spacing: 1px;
+}
+
+.theme-pixel-arcade .nook-panel-header::after {
+  content: '★ 1UP';
+  margin-left: auto;
+  font-size: 0.65rem;
+  color: #00ffcc;
 }
 
 .theme-pixel-arcade .btn-primary {
@@ -927,6 +1019,12 @@ input, textarea, select {
   font-weight: 800;
 }
 
+.theme-magical-girl .nook-panel-header::after {
+  content: '✦ 🎀';
+  margin-left: auto;
+  font-size: 0.95rem;
+}
+
 .theme-magical-girl .btn-primary {
   background: linear-gradient(135deg, #f472b6 0%, #f59e0b 100%);
   color: #ffffff;
@@ -976,6 +1074,12 @@ input, textarea, select {
   border-bottom: 1px solid #7dd3fc;
 }
 
+.theme-seasonal-winter .nook-panel-header::after, .theme-winter .nook-panel-header::after {
+  content: '❄';
+  margin-left: auto;
+  font-size: 0.95rem;
+}
+
 .theme-seasonal-winter .btn-secondary, .theme-winter .btn-secondary {
   background: rgba(255, 255, 255, 0.78);
   color: #0c3152;
@@ -1018,6 +1122,12 @@ input, textarea, select {
   border-bottom: 2px solid #f59e0b;
 }
 
+.theme-christmas .nook-panel-header::after {
+  content: '🎄';
+  margin-left: auto;
+  font-size: 0.95rem;
+}
+
 .theme-christmas .btn-primary {
   background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
   border: 1px solid #fbbf24;
@@ -1048,7 +1158,8 @@ input, textarea, select {
 }
 
 .theme-hanukkah .nook-panel {
-  border-width: 2px;
+  border-style: double;
+  border-width: 3px;
 }
 
 .theme-hanukkah .nook-panel-header {
@@ -1057,6 +1168,13 @@ input, textarea, select {
   padding: 0.55rem 0.9rem;
   border-radius: calc(var(--border-radius-main) - 4px);
   border-bottom: 2px solid #facc15;
+}
+
+.theme-hanukkah .nook-panel-header::after {
+  content: '✡';
+  margin-left: auto;
+  color: #facc15;
+  font-size: 0.95rem;
 }
 
 /* ========================================================
@@ -1084,6 +1202,7 @@ input, textarea, select {
 
 .theme-halloween .nook-panel {
   border-width: 2px;
+  box-shadow: 0 12px 32px rgba(249, 115, 22, 0.28), inset 0 0 18px rgba(168, 85, 247, 0.2);
 }
 
 .theme-halloween .nook-panel-header {
@@ -1092,6 +1211,12 @@ input, textarea, select {
   padding: 0.55rem 0.9rem;
   border-radius: calc(var(--border-radius-main) - 4px);
   border-bottom: 2px solid #f97316;
+}
+
+.theme-halloween .nook-panel-header::after {
+  content: '🕸️';
+  margin-left: auto;
+  font-size: 0.95rem;
 }
 
 /* ========================================================
@@ -1128,6 +1253,12 @@ input, textarea, select {
   border-radius: calc(var(--border-radius-main) - 4px);
 }
 
+.theme-spring .nook-panel-header::after {
+  content: '🌸';
+  margin-left: auto;
+  font-size: 0.95rem;
+}
+
 .theme-spring .btn-secondary {
   background: #fdf2f8;
   color: #831843;
@@ -1159,6 +1290,7 @@ input, textarea, select {
 
 .theme-summer .nook-panel {
   border-width: 2px;
+  border-top: 3px solid #fbbf24;
 }
 
 .theme-summer .nook-panel-header {
@@ -1166,6 +1298,12 @@ input, textarea, select {
   color: #ffffff;
   padding: 0.55rem 0.9rem;
   border-radius: calc(var(--border-radius-main) - 4px);
+}
+
+.theme-summer .nook-panel-header::after {
+  content: '🌴';
+  margin-left: auto;
+  font-size: 0.95rem;
 }
 
 /* ========================================================
@@ -1192,7 +1330,8 @@ input, textarea, select {
 }
 
 .theme-autumn .nook-panel {
-  border-width: 2px;
+  border-style: double;
+  border-width: 3px;
 }
 
 .theme-autumn .nook-panel-header {
@@ -1200,6 +1339,12 @@ input, textarea, select {
   color: #fff7ed;
   padding: 0.55rem 0.9rem;
   border-radius: calc(var(--border-radius-main) - 4px);
+}
+
+.theme-autumn .nook-panel-header::after {
+  content: '🍁';
+  margin-left: auto;
+  font-size: 0.95rem;
 }
 
 /* ========================================================
@@ -1225,12 +1370,24 @@ input, textarea, select {
   background-attachment: fixed;
 }
 
+.theme-win11 .nook-panel {
+  border-top: 1px solid rgba(255, 255, 255, 0.28);
+}
+
 .theme-win11 .nook-panel-header {
   background: linear-gradient(90deg, #0284c7 0%, #38bdf8 100%);
   color: #ffffff;
   padding: 0.55rem 0.9rem;
   border-radius: calc(var(--border-radius-main) - 4px);
   border-bottom: none;
+}
+
+.theme-win11 .nook-panel-header::after {
+  content: '—  □  ✕';
+  margin-left: auto;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  opacity: 0.85;
 }
 
 /* ========================================================
@@ -1254,6 +1411,10 @@ input, textarea, select {
   background-attachment: fixed;
 }
 
+.theme-discord .nook-panel:hover {
+  border-left: 3px solid var(--accent-color);
+}
+
 .theme-discord .nook-panel-header {
   background: #1e1f22;
   color: #ffffff;
@@ -1261,6 +1422,19 @@ input, textarea, select {
   border-left: 3px solid var(--accent-color);
   padding: 0.5rem 0.8rem;
   border-radius: 6px;
+}
+
+.theme-discord .nook-panel-header::before {
+  content: '#';
+  color: #949ba4;
+  font-weight: 800;
+}
+
+.theme-discord .nook-panel-header::after {
+  content: '●';
+  margin-left: auto;
+  color: #23a55a;
+  font-size: 0.72rem;
 }
 
 /* ========================================================
@@ -1275,11 +1449,11 @@ input, textarea, select {
   --accent-color: #38bdf8;
   --accent-hover: #0ea5e9;
   --border-color: rgba(255, 255, 255, 0.3);
-  --border-radius-main: 24px;
+  --border-radius-main: 28px;
   --border-radius-btn: 999px;
   --font-family-main: 'Space Grotesk', sans-serif;
   --backdrop-blur: blur(28px) saturate(180%);
-  --box-shadow: 0 14px 40px rgba(56, 189, 248, 0.25), inset 0 1px 1px rgba(255, 255, 255, 0.4);
+  --box-shadow: 0 14px 40px rgba(56, 189, 248, 0.25), inset 0 2px 3px rgba(255, 255, 255, 0.45);
   background-image:
     radial-gradient(circle at 18% 25%, rgba(56, 189, 248, 0.34), transparent 45%),
     radial-gradient(circle at 82% 20%, rgba(192, 132, 252, 0.3), transparent 45%),
@@ -1291,12 +1465,23 @@ input, textarea, select {
   border-width: 1.5px;
 }
 
+.theme-liquid-glass .nook-panel:hover {
+  border-color: rgba(165, 243, 252, 0.65);
+  box-shadow: 0 18px 46px rgba(56, 189, 248, 0.35), 0 0 22px rgba(192, 132, 252, 0.26), inset 0 2px 4px rgba(255, 255, 255, 0.58);
+}
+
 .theme-liquid-glass .nook-panel-header {
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.36) 0%, rgba(192, 132, 252, 0.36) 100%);
   color: #ffffff;
   padding: 0.55rem 0.9rem;
   border-radius: calc(var(--border-radius-main) - 4px);
   border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.theme-liquid-glass .nook-panel-header::after {
+  content: '💧';
+  margin-left: auto;
+  font-size: 0.95rem;
 }
 
 /* ========================================================
@@ -1331,10 +1516,563 @@ input, textarea, select {
   border-bottom: none;
 }
 
+.theme-material-expressive .nook-panel-header::after {
+  content: '●';
+  margin-left: auto;
+  font-size: 0.72rem;
+  opacity: 0.6;
+}
+
 .theme-material-expressive .btn-primary {
   background: #d0bcff;
   color: #21005d;
   font-weight: 700;
+}
+
+.theme-material-expressive .btn-secondary {
+  background: rgba(208, 188, 255, 0.14);
+  color: #f4effa;
+  border: 1px solid rgba(208, 188, 255, 0.42);
+}
+
+/* ========================================================
+   THEME 24: Nordic Editorial (nordic-paper)
+   ======================================================== */
+.theme-nordic-paper {
+  --bg-primary: #f6f1e7;
+  --bg-panel: rgba(255, 253, 248, 0.96);
+  --bg-panel-solid: #fffdf8;
+  --text-main: #1c1917;
+  --text-muted: #57534e;
+  --accent-color: #c2410c;
+  --accent-hover: #9a3412;
+  --border-color: #d6cbb8;
+  --border-radius-main: 6px;
+  --border-radius-btn: 4px;
+  --font-family-main: 'Playfair Display', Georgia, serif;
+  --backdrop-blur: none;
+  --box-shadow: 0 6px 20px rgba(87, 64, 38, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  background-image:
+    radial-gradient(rgba(120, 95, 65, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, #faf6ee 0%, #efe6d5 100%);
+  background-size: 20px 20px, 100% 100%;
+  background-attachment: fixed;
+}
+
+.theme-nordic-paper .nook-panel {
+  border-width: 1px;
+  border-top: 3px solid var(--accent-color);
+}
+
+.theme-nordic-paper .nook-panel-header {
+  border-bottom: 2px double var(--border-color);
+  color: #1c1917;
+  letter-spacing: 0.01em;
+  padding-bottom: 0.5rem;
+}
+
+.theme-nordic-paper .btn-primary {
+  background: #c2410c;
+  color: #fffdf8;
+  border: 1px solid #9a3412;
+}
+
+.theme-nordic-paper .btn-secondary {
+  background: #efe7d8;
+  color: #1c1917;
+  border: 1px solid #c9bba4;
+}
+
+/* ========================================================
+   THEME 25: Art Deco Noir (obsidian-gold)
+   ======================================================== */
+.theme-obsidian-gold {
+  --bg-primary: #0c0b0e;
+  --bg-panel: rgba(22, 20, 26, 0.92);
+  --bg-panel-solid: #16141a;
+  --text-main: #f5efe0;
+  --text-muted: #cbb98c;
+  --accent-color: #d4af37;
+  --accent-hover: #eab308;
+  --border-color: #a68529;
+  --border-radius-main: 4px;
+  --border-radius-btn: 2px;
+  --font-family-main: 'Playfair Display', Georgia, serif;
+  --backdrop-blur: blur(10px);
+  --box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68), 0 0 18px rgba(212, 175, 55, 0.16);
+  background-image:
+    repeating-linear-gradient(45deg, rgba(212, 175, 55, 0.04) 0px, rgba(212, 175, 55, 0.04) 1px, transparent 1px, transparent 22px),
+    repeating-linear-gradient(-45deg, rgba(212, 175, 55, 0.04) 0px, rgba(212, 175, 55, 0.04) 1px, transparent 1px, transparent 22px),
+    radial-gradient(circle at 50% 0%, rgba(212, 175, 55, 0.14), transparent 55%),
+    linear-gradient(180deg, #0b0a0d 0%, #171319 100%);
+  background-attachment: fixed;
+}
+
+.theme-obsidian-gold .nook-panel {
+  border-style: double;
+  border-width: 3px;
+}
+
+.theme-obsidian-gold .nook-panel-header {
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.18) 0%, rgba(166, 133, 41, 0.06) 100%);
+  color: #f7e6b2;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.55rem 0.9rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.theme-obsidian-gold .btn-primary {
+  background: linear-gradient(135deg, #d4af37 0%, #9b7619 100%);
+  color: #0c0b0e;
+  font-weight: 800;
+  border: 1px solid #f7e6b2;
+}
+
+.theme-obsidian-gold .btn-secondary {
+  background: rgba(212, 175, 55, 0.12);
+  color: #f5efe0;
+  border: 1px solid rgba(212, 175, 55, 0.55);
+}
+
+/* ========================================================
+   THEME 26: Phosphor Terminal (crt-terminal)
+   ======================================================== */
+.theme-crt-terminal {
+  --bg-primary: #050b06;
+  --bg-panel: rgba(7, 20, 10, 0.92);
+  --bg-panel-solid: #07140a;
+  --text-main: #7dff9b;
+  --text-muted: #46b863;
+  --accent-color: #33ff66;
+  --accent-hover: #6bff91;
+  --border-color: #1f7a38;
+  --border-radius-main: 2px;
+  --border-radius-btn: 2px;
+  --font-family-main: 'VT323', 'JetBrains Mono', monospace;
+  --backdrop-blur: none;
+  --box-shadow: 0 0 18px rgba(51, 255, 102, 0.14), inset 0 0 24px rgba(10, 45, 18, 0.65);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(51, 255, 102, 0.05) 0px, rgba(51, 255, 102, 0.05) 1px, transparent 1px, transparent 3px),
+    radial-gradient(circle at 50% 40%, rgba(16, 66, 28, 0.42), #030704 75%);
+  background-attachment: fixed;
+}
+
+.theme-crt-terminal .nook-panel {
+  border-width: 1px;
+}
+
+.theme-crt-terminal .nook-panel-header {
+  background: rgba(51, 255, 102, 0.12);
+  color: #33ff66;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.45rem 0.8rem;
+  border-bottom: 1px dashed var(--border-color);
+}
+
+.theme-crt-terminal .btn-primary {
+  background: #1a662f;
+  color: #b8ffcc;
+  border: 1px solid #33ff66;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.theme-crt-terminal .btn-secondary {
+  background: rgba(14, 46, 22, 0.8);
+  color: #7dff9b;
+  border: 1px solid #1f7a38;
+}
+
+/* ========================================================
+   THEME 27: 90s VHS Mallwave (vapor-mall)
+   ======================================================== */
+.theme-vapor-mall {
+  --bg-primary: #1c1433;
+  --bg-panel: rgba(38, 28, 68, 0.88);
+  --bg-panel-solid: #261c44;
+  --text-main: #fdf2f8;
+  --text-muted: #c4b5fd;
+  --accent-color: #48e5c2;
+  --accent-hover: #2dd4bf;
+  --border-color: #ff7597;
+  --border-radius-main: 10px;
+  --border-radius-btn: 6px;
+  --font-family-main: 'Space Grotesk', sans-serif;
+  --backdrop-blur: blur(12px);
+  --box-shadow: 4px 4px 0px rgba(72, 229, 194, 0.35), 0 10px 26px rgba(17, 10, 36, 0.55);
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(255, 117, 151, 0.24), transparent 48%),
+    radial-gradient(circle at 82% 80%, rgba(72, 229, 194, 0.2), transparent 45%),
+    linear-gradient(180deg, #271947 0%, #1c1433 60%, #162238 100%);
+  background-attachment: fixed;
+}
+
+.theme-vapor-mall .nook-panel {
+  border-width: 2px;
+}
+
+.theme-vapor-mall .nook-panel-header {
+  background: linear-gradient(90deg, rgba(255, 117, 151, 0.32) 0%, rgba(157, 78, 221, 0.32) 50%, rgba(72, 229, 194, 0.28) 100%);
+  color: #fdf2f8;
+  padding: 0.5rem 0.9rem;
+  border-radius: calc(var(--border-radius-main) - 4px);
+  border-bottom: 1px solid rgba(72, 229, 194, 0.45);
+}
+
+.theme-vapor-mall .btn-primary {
+  background: linear-gradient(90deg, #ff7597 0%, #48e5c2 100%);
+  color: #160d29;
+  font-weight: 800;
+}
+
+.theme-vapor-mall .btn-secondary {
+  background: rgba(72, 229, 194, 0.14);
+  color: #fdf2f8;
+  border: 1px solid rgba(255, 117, 151, 0.6);
+}
+
+/* ========================================================
+   THEME 28: Mossy Greenhouse (botanical-greenhouse)
+   ======================================================== */
+.theme-botanical-greenhouse {
+  --bg-primary: #101f17;
+  --bg-panel: rgba(22, 42, 31, 0.88);
+  --bg-panel-solid: #162a1f;
+  --text-main: #ecfdf5;
+  --text-muted: #a7f3d0;
+  --accent-color: #6ee7b7;
+  --accent-hover: #34d399;
+  --border-color: #4d7c5f;
+  --border-radius-main: 20px;
+  --border-radius-btn: 14px;
+  --font-family-main: 'Fredoka', 'Outfit', sans-serif;
+  --backdrop-blur: blur(12px);
+  --box-shadow: 0 12px 30px rgba(4, 18, 10, 0.45), inset 0 1px 0 rgba(167, 243, 208, 0.16);
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(253, 224, 71, 0.14), transparent 40%),
+    radial-gradient(circle at 80% 75%, rgba(52, 211, 153, 0.18), transparent 45%),
+    linear-gradient(160deg, #0c1912 0%, #152e20 55%, #1d3b29 100%);
+  background-attachment: fixed;
+}
+
+.theme-botanical-greenhouse .nook-panel {
+  border-width: 2px;
+}
+
+.theme-botanical-greenhouse .nook-panel-header {
+  background: linear-gradient(90deg, rgba(45, 106, 79, 0.55) 0%, rgba(77, 124, 95, 0.35) 100%);
+  color: #d1fae5;
+  padding: 0.5rem 0.9rem;
+  border-radius: calc(var(--border-radius-main) - 6px);
+  border-bottom: 1px solid rgba(110, 231, 183, 0.35);
+}
+
+.theme-botanical-greenhouse .btn-primary {
+  background: linear-gradient(135deg, #34d399 0%, #059669 100%);
+  color: #052e16;
+  font-weight: 700;
+}
+
+.theme-botanical-greenhouse .btn-secondary {
+  background: rgba(110, 231, 183, 0.12);
+  color: #ecfdf5;
+  border: 1px solid #4d7c5f;
+}
+
+/* ========================================================
+   THEME 29: Strawberry Bakery (cottage-bakery)
+   ======================================================== */
+.theme-cottage-bakery {
+  --bg-primary: #fff7ef;
+  --bg-panel: rgba(255, 255, 255, 0.94);
+  --bg-panel-solid: #ffffff;
+  --text-main: #4a2511;
+  --text-muted: #9a5b45;
+  --accent-color: #e11d48;
+  --accent-hover: #be123c;
+  --border-color: #fda4af;
+  --border-radius-main: 22px;
+  --border-radius-btn: 999px;
+  --font-family-main: 'Fredoka', 'Outfit', sans-serif;
+  --backdrop-blur: blur(8px);
+  --box-shadow: 0 10px 28px rgba(244, 63, 94, 0.12), inset 0 2px 4px rgba(255, 255, 255, 0.95);
+  background-image:
+    repeating-linear-gradient(90deg, rgba(254, 205, 211, 0.22) 0px, rgba(254, 205, 211, 0.22) 24px, transparent 24px, transparent 48px),
+    repeating-linear-gradient(0deg, rgba(254, 205, 211, 0.22) 0px, rgba(254, 205, 211, 0.22) 24px, transparent 24px, transparent 48px),
+    linear-gradient(180deg, #fff9f3 0%, #ffeef2 100%);
+  background-attachment: fixed;
+}
+
+.theme-cottage-bakery .nook-panel {
+  border-style: dashed;
+  border-width: 2px;
+}
+
+.theme-cottage-bakery .nook-panel-header {
+  background: linear-gradient(90deg, #ffe4e6 0%, #fef3c7 100%);
+  color: #9f1239;
+  padding: 0.5rem 0.95rem;
+  border-radius: calc(var(--border-radius-main) - 6px);
+  border-bottom: 1px dashed #fda4af;
+}
+
+.theme-cottage-bakery .btn-primary {
+  background: linear-gradient(135deg, #fb7185 0%, #e11d48 100%);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.theme-cottage-bakery .btn-secondary {
+  background: #ffe4e6;
+  color: #881337;
+  border: 1px solid #fda4af;
+}
+
+/* ========================================================
+   THEME 30: Orbital Nebula (deep-space)
+   ======================================================== */
+.theme-deep-space {
+  --bg-primary: #050714;
+  --bg-panel: rgba(12, 18, 42, 0.84);
+  --bg-panel-solid: #0c122a;
+  --text-main: #e0e7ff;
+  --text-muted: #93c5fd;
+  --accent-color: #38bdf8;
+  --accent-hover: #0ea5e9;
+  --border-color: #6366f1;
+  --border-radius-main: 14px;
+  --border-radius-btn: 8px;
+  --font-family-main: 'Space Grotesk', sans-serif;
+  --backdrop-blur: blur(14px);
+  --box-shadow: 0 12px 32px rgba(2, 6, 23, 0.72), 0 0 18px rgba(99, 102, 241, 0.24);
+  background-image:
+    radial-gradient(circle at 20% 22%, rgba(99, 102, 241, 0.26), transparent 44%),
+    radial-gradient(circle at 82% 72%, rgba(56, 189, 248, 0.2), transparent 42%),
+    radial-gradient(circle at 55% 45%, rgba(168, 85, 247, 0.14), transparent 55%),
+    linear-gradient(180deg, #030510 0%, #090e26 100%);
+  background-attachment: fixed;
+}
+
+.theme-deep-space .nook-panel {
+  border-width: 1px;
+}
+
+.theme-deep-space .nook-panel-header {
+  background: linear-gradient(90deg, rgba(79, 70, 229, 0.35) 0%, rgba(14, 165, 233, 0.2) 100%);
+  color: #e0f2fe;
+  padding: 0.5rem 0.9rem;
+  border-radius: calc(var(--border-radius-main) - 4px);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.theme-deep-space .btn-primary {
+  background: linear-gradient(135deg, #38bdf8 0%, #4f46e5 100%);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.theme-deep-space .btn-secondary {
+  background: rgba(99, 102, 241, 0.16);
+  color: #e0e7ff;
+  border: 1px solid rgba(99, 102, 241, 0.55);
+}
+
+/* ========================================================
+   THEME 31: Bioluminescent Reef (bioluminescent-abyss)
+   ======================================================== */
+.theme-bioluminescent-abyss {
+  --bg-primary: #02101c;
+  --bg-panel: rgba(6, 28, 46, 0.84);
+  --bg-panel-solid: #061c2e;
+  --text-main: #ccfbf1;
+  --text-muted: #7dd3fc;
+  --accent-color: #00f5d4;
+  --accent-hover: #2dd4bf;
+  --border-color: #0ea5e9;
+  --border-radius-main: 22px;
+  --border-radius-btn: 999px;
+  --font-family-main: 'Outfit', sans-serif;
+  --backdrop-blur: blur(16px);
+  --box-shadow: 0 14px 36px rgba(0, 12, 24, 0.68), 0 0 18px rgba(0, 245, 212, 0.2);
+  background-image:
+    radial-gradient(circle at 22% 18%, rgba(0, 245, 212, 0.16), transparent 46%),
+    radial-gradient(circle at 80% 82%, rgba(168, 85, 247, 0.16), transparent 46%),
+    linear-gradient(180deg, #031526 0%, #020c17 100%);
+  background-attachment: fixed;
+}
+
+.theme-bioluminescent-abyss .nook-panel {
+  border-width: 1px;
+}
+
+.theme-bioluminescent-abyss .nook-panel-header {
+  background: linear-gradient(90deg, rgba(0, 245, 212, 0.18) 0%, rgba(14, 165, 233, 0.22) 100%);
+  color: #a5f3fc;
+  padding: 0.5rem 0.9rem;
+  border-radius: calc(var(--border-radius-main) - 6px);
+  border-bottom: 1px solid rgba(0, 245, 212, 0.4);
+}
+
+.theme-bioluminescent-abyss .btn-primary {
+  background: linear-gradient(135deg, #00f5d4 0%, #0ea5e9 100%);
+  color: #02101c;
+  font-weight: 800;
+}
+
+.theme-bioluminescent-abyss .btn-secondary {
+  background: rgba(14, 165, 233, 0.16);
+  color: #ccfbf1;
+  border: 1px solid rgba(0, 245, 212, 0.45);
+}
+
+/* ========================================================
+   THEME 32: Velvet Valentine (valentines)
+   ======================================================== */
+.theme-valentines {
+  --bg-primary: #240814;
+  --bg-panel: rgba(54, 13, 30, 0.88);
+  --bg-panel-solid: #360d1e;
+  --text-main: #fff1f2;
+  --text-muted: #fecdd3;
+  --accent-color: #fb7185;
+  --accent-hover: #f43f5e;
+  --border-color: #fda4af;
+  --border-radius-main: 22px;
+  --border-radius-btn: 999px;
+  --font-family-main: 'Playfair Display', 'Fredoka', serif;
+  --backdrop-blur: blur(12px);
+  --box-shadow: 0 12px 32px rgba(136, 19, 55, 0.42), inset 0 1px 0 rgba(255, 228, 230, 0.2);
+  background-image:
+    radial-gradient(circle at 18% 18%, rgba(251, 113, 133, 0.26), transparent 44%),
+    radial-gradient(circle at 82% 76%, rgba(225, 29, 72, 0.22), transparent 46%),
+    linear-gradient(160deg, #1b050f 0%, #310a1c 60%, #4c0519 100%);
+  background-attachment: fixed;
+}
+
+.theme-valentines .nook-panel {
+  border-width: 2px;
+}
+
+.theme-valentines .nook-panel-header {
+  background: linear-gradient(90deg, rgba(190, 18, 60, 0.65) 0%, rgba(244, 63, 94, 0.42) 100%);
+  color: #fff1f2;
+  padding: 0.55rem 0.95rem;
+  border-radius: calc(var(--border-radius-main) - 6px);
+  border-bottom: 1px solid rgba(253, 164, 175, 0.48);
+}
+
+.theme-valentines .btn-primary {
+  background: linear-gradient(135deg, #fb7185 0%, #be123c 100%);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.theme-valentines .btn-secondary {
+  background: rgba(251, 113, 133, 0.15);
+  color: #fff1f2;
+  border: 1px solid rgba(253, 164, 175, 0.55);
+}
+
+/* ========================================================
+   THEME 33: Lunar Lantern Festival (lunar-new-year)
+   ======================================================== */
+.theme-lunar-new-year {
+  --bg-primary: #2a0608;
+  --bg-panel: rgba(62, 10, 14, 0.9);
+  --bg-panel-solid: #3e0a0e;
+  --text-main: #fef3c7;
+  --text-muted: #fde68a;
+  --accent-color: #fbbf24;
+  --accent-hover: #f59e0b;
+  --border-color: #f59e0b;
+  --border-radius-main: 14px;
+  --border-radius-btn: 10px;
+  --font-family-main: 'Playfair Display', Georgia, serif;
+  --backdrop-blur: blur(10px);
+  --box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 16px rgba(251, 191, 36, 0.22);
+  background-image:
+    radial-gradient(circle at 20% 15%, rgba(251, 191, 36, 0.2), transparent 42%),
+    radial-gradient(circle at 80% 80%, rgba(220, 38, 38, 0.28), transparent 46%),
+    linear-gradient(180deg, #210406 0%, #450a0f 55%, #2a0608 100%);
+  background-attachment: fixed;
+}
+
+.theme-lunar-new-year .nook-panel {
+  border-style: double;
+  border-width: 3px;
+}
+
+.theme-lunar-new-year .nook-panel-header {
+  background: linear-gradient(90deg, #991b1b 0%, #b45309 100%);
+  color: #fef3c7;
+  padding: 0.55rem 0.9rem;
+  border-radius: calc(var(--border-radius-main) - 4px);
+  border-bottom: 2px solid #fbbf24;
+}
+
+.theme-lunar-new-year .btn-primary {
+  background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
+  color: #2a0608;
+  font-weight: 800;
+  border: 1px solid #fef3c7;
+}
+
+.theme-lunar-new-year .btn-secondary {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fef3c7;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+}
+
+/* ========================================================
+   THEME 34: Midnight Fireworks (new-year-fireworks)
+   ======================================================== */
+.theme-new-year-fireworks {
+  --bg-primary: #070b1e;
+  --bg-panel: rgba(15, 22, 48, 0.86);
+  --bg-panel-solid: #0f1630;
+  --text-main: #f8fafc;
+  --text-muted: #cbd5e1;
+  --accent-color: #facc15;
+  --accent-hover: #eab308;
+  --border-color: #a78bfa;
+  --border-radius-main: 16px;
+  --border-radius-btn: 10px;
+  --font-family-main: 'Space Grotesk', sans-serif;
+  --backdrop-blur: blur(14px);
+  --box-shadow: 0 12px 32px rgba(2, 6, 23, 0.66), 0 0 16px rgba(167, 139, 250, 0.24);
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(250, 204, 21, 0.16), transparent 40%),
+    radial-gradient(circle at 80% 25%, rgba(167, 139, 250, 0.2), transparent 42%),
+    radial-gradient(circle at 50% 85%, rgba(244, 63, 94, 0.14), transparent 45%),
+    linear-gradient(180deg, #050817 0%, #111936 100%);
+  background-attachment: fixed;
+}
+
+.theme-new-year-fireworks .nook-panel {
+  border-width: 1px;
+}
+
+.theme-new-year-fireworks .nook-panel-header {
+  background: linear-gradient(90deg, rgba(67, 56, 202, 0.55) 0%, rgba(202, 138, 4, 0.38) 100%);
+  color: #fef9c3;
+  padding: 0.55rem 0.9rem;
+  border-radius: calc(var(--border-radius-main) - 4px);
+  border-bottom: 1px solid rgba(250, 204, 21, 0.45);
+}
+
+.theme-new-year-fireworks .btn-primary {
+  background: linear-gradient(135deg, #facc15 0%, #ec4899 100%);
+  color: #070b1e;
+  font-weight: 800;
+}
+
+.theme-new-year-fireworks .btn-secondary {
+  background: rgba(167, 139, 250, 0.16);
+  color: #f8fafc;
+  border: 1px solid rgba(167, 139, 250, 0.55);
 }
 
 /* Custom Keyframe Overlay Animations */
@@ -1384,12 +2122,144 @@ input, textarea, select {
   100% { transform: translateY(-75px) scale(0.9); opacity: 0; }
 }
 
+@keyframes crtScanSweep {
+  0% { transform: translateY(-10vh); }
+  100% { transform: translateY(110vh); }
+}
+
+@keyframes vhsTrackingBar {
+  0%, 100% { transform: translateY(-10vh); opacity: 0; }
+  12% { opacity: 0.25; }
+  50% { transform: translateY(65vh); opacity: 0.18; }
+  88% { opacity: 0.22; }
+}
+
+@keyframes fireflyPulse {
+  0%, 100% { transform: translate(0, 0) scale(0.8); opacity: 0.25; }
+  45% { transform: translate(12px, -16px) scale(1.25); opacity: 0.9; }
+  75% { transform: translate(-8px, -24px) scale(0.95); opacity: 0.55; }
+}
+
+@keyframes shootingStar {
+  0% { transform: translate(0, 0) rotate(-32deg) scaleX(0.3); opacity: 0; }
+  15% { opacity: 0.95; }
+  100% { transform: translate(-38vw, 24vh) rotate(-32deg) scaleX(1.3); opacity: 0; }
+}
+
+@keyframes jellyFloat {
+  0% { transform: translateY(0) translateX(0) scale(0.95); opacity: 0; }
+  15% { opacity: 0.55; }
+  50% { transform: translateY(-55vh) translateX(18px) scale(1.06); opacity: 0.65; }
+  85% { opacity: 0.48; }
+  100% { transform: translateY(-115vh) translateX(-12px) scale(0.92); opacity: 0; }
+}
+
+@keyframes lanternSway {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(4deg); }
+}
+
+@keyframes decoSpinSlow {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes inkRipple {
+  0% { transform: translate(-50%, -50%) scale(0.25); opacity: 0.85; }
+  100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; }
+}
+
+@keyframes fireworkSpark {
+  0% { transform: translate(0, 0) scale(1); opacity: 1; }
+  70% { opacity: 0.95; }
+  100% { transform: translate(var(--dx), var(--dy)) scale(0.15); opacity: 0; }
+}
+
+@keyframes clickFloatPop {
+  0% { transform: translate(-50%, -50%) scale(0.45); opacity: 1; }
+  35% { transform: translate(-50%, -95%) scale(1.2); opacity: 1; }
+  100% { transform: translate(-50%, -155%) scale(0.85); opacity: 0; }
+}
+
+@keyframes aeroFishSwim {
+  0% { transform: translateX(-14vw) translateY(0); opacity: 0; }
+  10% { opacity: 0.95; }
+  35% { transform: translateX(35vw) translateY(-18px); }
+  70% { transform: translateX(75vw) translateY(12px); opacity: 0.95; }
+  100% { transform: translateX(114vw) translateY(-10px); opacity: 0; }
+}
+
+@keyframes auroraWave {
+  0%, 100% { transform: translateX(-4%) scaleY(1); opacity: 0.42; }
+  50% { transform: translateX(4%) scaleY(1.12); opacity: 0.65; }
+}
+
+@keyframes fairyTwinkle {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+@keyframes flameFlicker {
+  0%, 100% { transform: scaleY(1) scaleX(1); opacity: 0.85; }
+  50% { transform: scaleY(1.18) scaleX(0.92); opacity: 1; }
+}
+
+@keyframes batSwoop {
+  0% { transform: translateX(-10vw) translateY(10px) scale(0.8); opacity: 0; }
+  15% { opacity: 0.95; }
+  50% { transform: translateX(52vw) translateY(-35px) scale(1.15); }
+  100% { transform: translateX(112vw) translateY(12px) scale(0.85); opacity: 0; }
+}
+
+@keyframes rainbowArcFade {
+  0% { opacity: 0; transform: translateX(-50%) scale(0.85); }
+  20% { opacity: 0.85; transform: translateX(-50%) scale(1); }
+  80% { opacity: 0.82; transform: translateX(-50%) scale(1); }
+  100% { opacity: 0; transform: translateX(-50%) scale(1.04); }
+}
+
+@keyframes eggToastPop {
+  0% { opacity: 0; transform: translateY(8px) scale(0.94); }
+  12% { opacity: 1; transform: translateY(0) scale(1); }
+  85% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-6px) scale(0.97); }
+}
+
+@keyframes steamRise {
+  0% { transform: translateY(10px) scaleX(0.95); opacity: 0; }
+  35% { opacity: 0.35; }
+  100% { transform: translateY(-48px) scaleX(1.1); opacity: 0; }
+}
+
+@keyframes waveSway {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-28px); }
+}
+
+@keyframes petalGust {
+  0% { transform: translateX(-8vw) translateY(0) rotate(0deg); opacity: 0; }
+  15% { opacity: 0.92; }
+  100% { transform: translateX(108vw) translateY(-22vh) rotate(320deg); opacity: 0; }
+}
+
+.theme-easter-egg-charm {
+  opacity: 0.42;
+  transition: opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.theme-easter-egg-charm:hover,
+.theme-easter-egg-charm:focus-visible {
+  opacity: 1;
+  transform: scale(1.14) rotate(-6deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nook-panel,
   .nook-panel-header,
   .nook-panel-header::before,
   .theme-win98 img,
-  .theme-win9x img {
+  .theme-win9x img,
+  .theme-easter-egg-charm {
     animation: none !important;
     transition: none !important;
   }

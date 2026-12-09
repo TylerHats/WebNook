@@ -177,18 +177,18 @@ router.get('/about', async (req: Request, res: Response) => {
     const channel = channelRow?.value || 'stable';
 
     const installedVersionRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_version"');
-    let currentPkgVersion = '3.5.0';
+    let currentPkgVersion = '3.6.0';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
     } catch {}
 
-    const version = currentPkgVersion || installedVersionRow?.value || '3.5.0';
+    const version = currentPkgVersion || installedVersionRow?.value || '3.6.0';
 
     const latestRelease = {
       tag: version.startsWith('v') ? version : `v${version}`,
       name: `WebNook ${version.startsWith('v') ? version : `v${version}`}`,
-      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Features AST-sandboxed custom CSS, hardened HttpOnly session revocation, real-time SSE updates, invite-only registration, Friend Bulletins, Home Activity Feed, and Personal Media Library.`,
+      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Features 34 handcrafted themes (11 brand-new themes + upgraded existing themes), unique Web Audio FX & ambient overlays, 33 hidden interactive Easter Eggs, AST-sandboxed custom CSS, hardened HttpOnly session revocation, real-time SSE updates, invite-only registration, Friend Bulletins, Home Activity Feed, and Personal Media Library.`,
       published_at: new Date().toISOString()
     };
 

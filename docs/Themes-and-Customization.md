@@ -1,14 +1,14 @@
 # Themes & Customization Guide
 
-WebNook features **23 handcrafted themes** organized into five bookshelf categories, plus deep customization controls for colors, card geometry, glass blur, glow, patterns, typography, and sanitized custom CSS.
+WebNook features **34 handcrafted themes** organized into five bookshelf categories, plus deep customization controls for colors, card geometry, glass blur, glow, patterns, typography, and AST-sandboxed custom CSS.
 
-## Theme Bookshelves (23 Themes)
+## Theme Bookshelves (34 Themes)
 
-- **General:** Modern Glass (`glassmorphism`), Gamer Dark (`discord`), Liquid Crystal Glass (`liquid-glass`), Material You Expressive (`material-expressive`)
-- **Retro:** Win9X Classic (`win9x`), Frutiger Aero Win 7 (`frutiger-aero`), 8-Bit Pixel Arcade (`pixel-arcade`), Fluent OS (`win11`)
-- **Cute & Cozy:** Cozy Cat Café (`cat-cafe`), Fluffy Cloud Dream (`cloud-dream`), Magical Girl Kawaii (`magical-girl`), Y2K Retro Pastel (`pastel`), Cozy Coffee (`coffee`), Midnight Velvet (`velvet`)
-- **Futuristic:** Cyberpunk Y2K (`cyberpunk`), Synthwave Neon (`synthwave`)
-- **Seasonal:** Winter Wonderland (`seasonal-winter`), Cozy Christmas Eve (`christmas`), Festival of Lights (`hanukkah`), Spooky Halloween Night (`halloween`), Spring Blossom (`spring`), Tropical Summer Sun (`summer`), Autumn Harvest (`autumn`)
+- **General:** Modern Glass (`glassmorphism`), Nordic Editorial (`nordic-paper`), Art Deco Noir (`obsidian-gold`), Gamer Dark (`discord`), Liquid Crystal Glass (`liquid-glass`), Material You Expressive (`material-expressive`)
+- **Retro:** Win9X Classic (`win9x`), Phosphor Terminal (`crt-terminal`), 90s VHS Mallwave (`vapor-mall`), Frutiger Aero Win 7 (`frutiger-aero`), 8-Bit Pixel Arcade (`pixel-arcade`), Fluent OS (`win11`)
+- **Cute & Cozy:** Cozy Cat Café (`cat-cafe`), Mossy Greenhouse (`botanical-greenhouse`), Strawberry Bakery (`cottage-bakery`), Fluffy Cloud Dream (`cloud-dream`), Magical Girl Kawaii (`magical-girl`), Y2K Retro Pastel (`pastel`), Cozy Coffee (`coffee`), Midnight Velvet (`velvet`)
+- **Futuristic:** Cyberpunk Y2K (`cyberpunk`), Synthwave Neon (`synthwave`), Orbital Nebula (`deep-space`), Bioluminescent Reef (`bioluminescent-abyss`)
+- **Seasonal:** Winter Wonderland (`seasonal-winter`), Velvet Valentine (`valentines`), Lunar Lantern Festival (`lunar-new-year`), Midnight Fireworks (`new-year-fireworks`), Cozy Christmas Eve (`christmas`), Festival of Lights (`hanukkah`), Spooky Halloween Night (`halloween`), Spring Blossom (`spring`), Tropical Summer Sun (`summer`), Autumn Harvest (`autumn`)
 
 ## 5-Channel Palette & Style Pop Overrides
 
@@ -20,7 +20,7 @@ Inside **Customizer → Choose Nook Theme & Color Palettes**, you can customize:
    - **Panel Accent Glow:** `Theme Default`, `Flat / No Glow`, `Soft Ambient Halo`, `Vibrant Neon Pop`
    - **Background Pattern:** `Theme Default`, `Solid / Clean`, `Polka Dot Matrix`, `Blueprint Grid`, `CRT Scanlines`, `Starfield Sparkle`, `Retro Diagonal Stripes`
    - **Typography Override:** `Outfit`, `Space Grotesk`, `Fredoka`, `Playfair Display`, `JetBrains Mono`, `VT323`, `Press Start 2P`
-3. **Theme Sound Effects & Micro-Animations:** Every theme supports toggleable Web Audio sound feedback and non-blocking ambient overlays (`prefers-reduced-motion` is respected automatically).
+3. **Theme Sound Effects, Micro-Animations & Hidden Easter Eggs:** Every theme supports toggleable Web Audio feedback (unique click, guestbook, and celebration cues) and non-blocking ambient overlays (`prefers-reduced-motion` is respected automatically). Look closely at the bottom-left corner of any non-Win9X Nook to discover each theme's hidden interactive **Easter Egg charm**!
 
 ## Custom Card Layout, Music & Custom HTML/CSS
 

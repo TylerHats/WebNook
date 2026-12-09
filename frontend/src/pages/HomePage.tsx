@@ -5,6 +5,7 @@ import { useBranding } from '../context/BrandingContext';
 import { useRealtime } from '../context/RealtimeContext';
 import { Sparkles, Palette, Music, Users, Shield, UserPlus, LogIn, Heart, Home, Star, Smile, Film, BookOpen, MessageSquare, Bug, HardDrive, Megaphone, Activity, Clock } from 'lucide-react';
 import { formatSmartNotificationTime } from '../utils/dateUtils';
+import { ALL_THEMES } from '../themes/registry';
 
 export const HomePage: React.FC = () => {
   const { user } = useAuth();
@@ -298,9 +299,9 @@ export const HomePage: React.FC = () => {
           <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(244, 63, 94, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem', color: '#f43f5e' }}>
             <Sparkles size={26} />
           </div>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.5rem' }}>23 Unique Themes &amp; Sound FX</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.5rem' }}>{ALL_THEMES.length} Unique Themes &amp; Sound FX</h3>
           <p style={{ fontSize: '0.9rem', opacity: 0.8, lineHeight: 1.5 }}>
-            Pick from 23 handcrafted themes (Cozy Cat Café, Cloud Dream, Pixel Arcade, Windows 9x, Synthwave &amp; more) with toggleable audio FX &amp; ambient animations!
+            Pick from {ALL_THEMES.length} handcrafted themes (Cozy Cat Café, Greenhouse, VHS Mallwave, Orbital Nebula, Fireworks &amp; more) with toggleable audio FX &amp; ambient animations!
           </p>
         </div>
 

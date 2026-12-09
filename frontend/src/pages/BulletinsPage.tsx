@@ -287,7 +287,7 @@ export const BulletinsPage: React.FC = () => {
             <span>Friend Bulletins</span>
           </h1>
           <p style={{ fontSize: '0.88rem', opacity: 0.78, margin: '0.3rem 0 0' }}>
-            Classic MySpace-style ephemeral notes, quizzes, and updates shared with your circle.
+            Classic retro-style ephemeral notes, quizzes, and updates shared with your circle.
           </p>
         </div>
         <Link to="/" className="btn-secondary" style={{ textDecoration: 'none', fontSize: '0.85rem' }}>
