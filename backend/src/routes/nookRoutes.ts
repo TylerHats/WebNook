@@ -276,18 +276,18 @@ router.get('/about', async (req: Request, res: Response) => {
     const channel = channelRow?.value || 'stable';
 
     const installedVersionRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_version"');
-    let currentPkgVersion = '3.7.1';
+    let currentPkgVersion = '3.7.2';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
     } catch {}
 
-    const version = currentPkgVersion || installedVersionRow?.value || '3.7.1';
+    const version = currentPkgVersion || installedVersionRow?.value || '3.7.2';
 
     const latestRelease = {
       tag: version.startsWith('v') ? version : `v${version}`,
       name: `WebNook ${version.startsWith('v') ? version : `v${version}`}`,
-      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Fixes Media Gallery image filters across all themes (moving photo filters onto a wrapper layer above Win9X's scanline reveal animation plus live Customizer thumbnail previews) and upgrades all 33 non-Win9X themes with art-directed SVG silhouettes, horizon skylines, and moving canvas atmosphere (Win9X Classic preserved intact).`,
+      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Replaces the hardcoded email copyright/rights footer with an Admin-configurable Email Footer Text setting (smtp_footer_text, defaulting to "Powered by WebNook"), building on v3.7.1's Media Gallery filter fix and 33-theme scenic backgrounds.`,
       published_at: new Date().toISOString()
     };
 

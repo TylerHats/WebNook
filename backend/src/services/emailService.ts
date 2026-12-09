@@ -21,6 +21,7 @@ export async function getSmtpSettings() {
     smtp_user: '',
     smtp_pass: '',
     smtp_from: '',
+    smtp_footer_text: 'Powered by WebNook',
     smtp_secure: 'false',
     smtp_allow_self_signed: 'false'
   };
@@ -98,6 +99,8 @@ export async function sendStyledEmail(options: EmailOptions): Promise<boolean> {
     const resolvedActionUrl = await resolveEmailUrl(options.actionUrl);
     const resolvedSafetyUrl = await resolveEmailUrl(options.safetyUrl);
     const fromAddress = config.smtp_from || config.smtp_user || `noreply@webnook.local`;
+    const rawFooter = (config.smtp_footer_text ?? 'Powered by WebNook').trim();
+    const safeFooterText = rawFooter ? escapeHtml(rawFooter) : '';
 
     const htmlContent = `
     <!DOCTYPE html>
@@ -152,12 +155,14 @@ export async function sendStyledEmail(options: EmailOptions): Promise<boolean> {
                   ` : ''}
                 </td>
               </tr>
-              <!-- Footer -->
-              <tr>
-                <td align="center" style="background-color: #0d0e17; padding: 18px; font-size: 12px; color: #94a3b8; border-top: 1px solid #2d314e;">
-                  &copy; ${new Date().getFullYear()} ${appName}. All rights reserved.
-                </td>
-              </tr>
+              ${safeFooterText ? `
+                <!-- Footer -->
+                <tr>
+                  <td align="center" style="background-color: #0d0e17; padding: 18px; font-size: 12px; color: #94a3b8; border-top: 1px solid #2d314e;">
+                    ${safeFooterText}
+                  </td>
+                </tr>
+              ` : ''}
             </table>
           </td>
         </tr>

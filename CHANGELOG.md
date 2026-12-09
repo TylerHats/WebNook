@@ -2,6 +2,13 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [3.7.2] - 2026-12-09
+
+### Transactional Email Branding
+- **Configurable Email Footer (`emailService.ts`, `adminRoutes.ts`, `AdminDashboardPage.tsx`):** Replaced the hardcoded `"© <Year> <AppName>. All rights reserved."` transactional email footer with a clean GPLv3-friendly **Email Footer Text** setting (`smtp_footer_text`), defaulting to `"Powered by WebNook"`, editable under **Admin → Config → SMTP Mail Engine** (max 240 characters, or leave blank to omit the footer).
+
+---
+
 ## [3.7.1] - 2026-12-09
 
 ### Media Gallery Filter Fix

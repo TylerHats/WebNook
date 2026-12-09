@@ -138,6 +138,7 @@ export const AdminDashboardPage: React.FC = () => {
     smtp_user: '',
     smtp_pass: '',
     smtp_from: '',
+    smtp_footer_text: 'Powered by WebNook',
     smtp_secure: 'false',
     smtp_allow_self_signed: 'false',
     auto_backup_enabled: 'false',
@@ -1507,6 +1508,21 @@ export const AdminDashboardPage: React.FC = () => {
                   onChange={e => setTestEmailAddress(e.target.value)}
                   style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--border-radius-btn)', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
                 />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}>Email Footer Text</label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  placeholder="Powered by WebNook"
+                  value={settings.smtp_footer_text ?? 'Powered by WebNook'}
+                  onChange={e => setSettings({ ...settings, smtp_footer_text: e.target.value })}
+                  style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--border-radius-btn)', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
+                />
+                <p style={{ fontSize: '0.76rem', opacity: 0.72, margin: '0.35rem 0 0 0' }}>
+                  Shown at the bottom of outgoing emails (verification, password reset, and test emails). Leave blank to hide.
+                </p>
               </div>
             </div>
 

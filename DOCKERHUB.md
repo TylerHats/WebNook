@@ -10,7 +10,7 @@ WebNook brings back personal expression, cozy vibes, and complete privacy to soc
 
 ---
 
-## ✨ What's Included in v3.7.1
+## ✨ What's Included in v3.7.2
 
 - 🎨 **Theme Engine v2 + Rich Scenic Backgrounds (34 Themes)**: Art-directed SVG silhouettes, horizon skylines, and moving `<canvas>` layers across all 33 non-Win9X themes (Christmas tree & snowbanks behind glowing perimeter fairy lights, Midnight Velvet stage drapes & astrolabe, Cozy Coffee café window & pendant lamps + espresso cup, Cyberpunk/New Year skylines, Alpine peaks, Haunted hilltop, Sakura/Maple/Palm foliage, Frutiger rolling hills, Fluent bloom, volumetric Greenhouse sunbeams, Outrun laser grid, and more — keeping **Win9X Classic** intact), 34 bespoke SVG cursors & trails (including stepped Win9X cursor ghosts), Web Audio synth cues, and interactive bottom-right **Easter Egg charms on all 34 themes**.
 - 📸 **Media Gallery Cards, Fixed Photo Filters & Video Posters**: Showcase 1–5 mixed photos (`PNG`, `JPG`, `WebP`, animated `GIF`) and videos (`MP4`, `WebM`, `MOV`) with count-based adaptive layouts, non-mandatory square crop (retaining full originals for re-cropping), **Pick from Media Library** zero-quota reuse, 7 theme-styled frames & 7 CSS photo/video filters (fixed to apply cleanly across Win9X and all themes with live Customizer thumbnail previews), keyboard lightbox, and automatic H.264/AAC MP4 + `.webp` first-frame poster generation via `ffmpeg`.
