@@ -2199,6 +2199,21 @@ input, textarea, select {
   50% { opacity: 0.96; }
 }
 
+@keyframes palmSway {
+  0%, 100% { transform: rotate(-2.5deg); }
+  50% { transform: rotate(2.5deg); }
+}
+
+@keyframes catTailSway {
+  0%, 100% { transform: rotate(-8deg); }
+  50% { transform: rotate(9deg); }
+}
+
+@keyframes curtainBreathe {
+  0%, 100% { opacity: 0.26; transform: scale(1); }
+  50% { opacity: 0.34; transform: scale(1.015); }
+}
+
 @keyframes flameFlicker {
   0%, 100% { transform: scaleY(1) scaleX(1); opacity: 0.85; }
   50% { transform: scaleY(1.18) scaleX(0.92); opacity: 1; }
@@ -2630,6 +2645,51 @@ body.webnook-custom-cursor-active [class*="theme-"] textarea {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.media-tile-filter-layer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: block;
+  transition: filter 0.2s ease;
+}
+
+.media-tile-filter-layer.media-lightbox-filter-wrap {
+  width: auto;
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.media-tile-filter-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.media-tile-filter-layer[data-filter="warm"]::after {
+  opacity: 1;
+  background: radial-gradient(circle at 50% 45%, rgba(251, 146, 60, 0.14), rgba(217, 119, 6, 0.08));
+}
+
+.media-tile-filter-layer[data-filter="cool"]::after {
+  opacity: 1;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(37, 99, 235, 0.1));
+}
+
+.media-tile-filter-layer[data-filter="dreamy"]::after {
+  opacity: 1;
+  background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.18), rgba(244, 114, 182, 0.1));
+}
+
+.media-tile-filter-layer[data-filter="vintage"]::after {
+  opacity: 1;
+  background: radial-gradient(circle at center, rgba(120, 53, 15, 0.04) 45%, rgba(28, 25, 23, 0.28) 100%);
 }
 
 .media-tile-badge {

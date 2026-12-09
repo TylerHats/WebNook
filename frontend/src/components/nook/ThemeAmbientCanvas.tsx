@@ -436,16 +436,164 @@ export const ThemeAmbientCanvas: React.FC<ThemeAmbientCanvasProps> = ({ scene, r
           ctx.fillRect(startX + b * gap, height - barH - 8, 4, barH);
         }
         ctx.restore();
-      } else if (scene === 'abyss-bioluminescence' && now - lastPulseAt > 3600) {
-        lastPulseAt = now;
-        pulses.push({
-          x: width * (0.15 + Math.random() * 0.7),
-          y: height * (0.2 + Math.random() * 0.6),
-          r: 8,
-          maxR: 130,
-          alpha: 0.42,
-          color: '#00f5d4'
+      } else if (scene === 'velvet-celestial') {
+        ctx.save();
+        const ribbonColors = ['rgba(168, 85, 247, 0.1)', 'rgba(236, 72, 153, 0.065)'];
+        ribbonColors.forEach((col, rIdx) => {
+          ctx.beginPath();
+          const midY = height * (0.28 + rIdx * 0.36);
+          ctx.moveTo(0, midY);
+          for (let x = 0; x <= width; x += 56) {
+            const wy = midY + Math.sin(x * 0.003 + frameTime * (0.38 + rIdx * 0.12) + rIdx) * 34;
+            ctx.lineTo(x, wy);
+          }
+          ctx.lineTo(width, midY + 110);
+          ctx.lineTo(0, midY + 110);
+          ctx.closePath();
+          ctx.fillStyle = col;
+          ctx.fill();
         });
+        ctx.restore();
+      } else if (scene === 'coffee-roastery') {
+        ctx.save();
+        const beamLen = Math.hypot(width, height) * 0.72;
+        const beamGrad = ctx.createRadialGradient(40, 72, 8, 40, 72, beamLen);
+        beamGrad.addColorStop(0, 'rgba(251, 191, 36, 0.14)');
+        beamGrad.addColorStop(0.55, 'rgba(217, 119, 6, 0.06)');
+        beamGrad.addColorStop(1, 'rgba(217, 119, 6, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(20, 64);
+        ctx.lineTo(20 + Math.cos(0.45) * beamLen, 64 + Math.sin(0.45) * beamLen);
+        ctx.lineTo(20 + Math.cos(0.76) * beamLen, 64 + Math.sin(0.76) * beamLen);
+        ctx.closePath();
+        ctx.fill();
+
+        for (let s = 0; s < 3; s++) {
+          const drift = (frameTime * 16 + s * 28) % 85;
+          const sx = 54 + Math.sin(frameTime * 1.4 + s * 2) * 8 + s * 4;
+          const sy = height - 74 - drift;
+          const fade = Math.max(0, 1 - drift / 85) * 0.14;
+          ctx.fillStyle = `rgba(253, 230, 138, ${fade})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6 + drift * 0.12, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (scene === 'christmas-fairy-lights') {
+        ctx.save();
+        const hearthPulse = 0.08 + Math.sin(frameTime * 1.4) * 0.025;
+        const hearthGrad = ctx.createRadialGradient(width * 0.5, height, 10, width * 0.5, height, width * 0.55);
+        hearthGrad.addColorStop(0, `rgba(220, 38, 38, ${hearthPulse})`);
+        hearthGrad.addColorStop(0.55, `rgba(245, 158, 11, ${hearthPulse * 0.55})`);
+        hearthGrad.addColorStop(1, 'transparent');
+        ctx.fillStyle = hearthGrad;
+        ctx.fillRect(0, height - 220, width, 220);
+
+        for (let t = 0; t < 4; t++) {
+          const gx = width - 150 + t * 28;
+          const gy = height - 220 + ((t * 47) % 140);
+          const alpha = Math.max(0.1, Math.sin(frameTime * 2.2 + t * 1.7) * 0.45);
+          ctx.fillStyle = `rgba(253, 224, 71, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (scene === 'cyberpunk-rain' || scene === 'fireworks-sky') {
+        ctx.save();
+        const isFireworks = scene === 'fireworks-sky';
+        const beams = [
+          { baseX: width * 0.2, angle: -0.35 + Math.sin(frameTime * 0.35) * 0.18, color: isFireworks ? 'rgba(250, 204, 21, 0.07)' : 'rgba(0, 243, 255, 0.075)' },
+          { baseX: width * 0.8, angle: 0.32 + Math.cos(frameTime * 0.3) * 0.18, color: isFireworks ? 'rgba(167, 139, 250, 0.07)' : 'rgba(255, 0, 127, 0.07)' }
+        ];
+        beams.forEach((b) => {
+          const topX = b.baseX + Math.sin(b.angle) * height * 0.9;
+          ctx.fillStyle = b.color;
+          ctx.beginPath();
+          ctx.moveTo(b.baseX - 18, height);
+          ctx.lineTo(b.baseX + 18, height);
+          ctx.lineTo(topX + 115, 0);
+          ctx.lineTo(topX - 115, 0);
+          ctx.closePath();
+          ctx.fill();
+        });
+        ctx.restore();
+      } else if (scene === 'abyss-bioluminescence') {
+        ctx.save();
+        for (let r = 0; r < 3; r++) {
+          const startX = width * (0.2 + r * 0.28) + Math.sin(frameTime * 0.35 + r) * 35;
+          const grad = ctx.createLinearGradient(startX, 0, startX + 70, height * 0.72);
+          grad.addColorStop(0, 'rgba(0, 245, 212, 0.08)');
+          grad.addColorStop(1, 'rgba(0, 245, 212, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(startX - 30, 0);
+          ctx.lineTo(startX + 40, 0);
+          ctx.lineTo(startX + 140, height * 0.78);
+          ctx.lineTo(startX - 10, height * 0.78);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+        if (now - lastPulseAt > 3600) {
+          lastPulseAt = now;
+          pulses.push({
+            x: width * (0.15 + Math.random() * 0.7),
+            y: height * (0.2 + Math.random() * 0.6),
+            r: 8,
+            maxR: 130,
+            alpha: 0.42,
+            color: '#00f5d4'
+          });
+        }
+      } else if (scene === 'glassmorphism-prisms' || scene === 'liquid-glass-caustics' || scene === 'material-shapes') {
+        ctx.save();
+        const col =
+          scene === 'liquid-glass-caustics'
+            ? 'rgba(56, 189, 248, 0.075)'
+            : scene === 'material-shapes'
+              ? 'rgba(208, 188, 255, 0.075)'
+              : 'rgba(129, 140, 248, 0.075)';
+        ctx.beginPath();
+        const mid = height * 0.55;
+        ctx.moveTo(0, mid);
+        for (let x = 0; x <= width; x += 64) {
+          ctx.lineTo(x, mid + Math.sin(x * 0.0035 + frameTime * 0.42) * 34);
+        }
+        ctx.lineTo(width, height);
+        ctx.lineTo(0, height);
+        ctx.closePath();
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.restore();
+      } else if (scene === 'crt-matrix-terminal') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(51, 255, 102, 0.22)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        const oscY = height - 38;
+        for (let x = 0; x <= width; x += 14) {
+          const amp = Math.sin(x * 0.025 + frameTime * 3.4) * 9 + Math.cos(x * 0.06 - frameTime * 2.1) * 4;
+          if (x === 0) ctx.moveTo(x, oscY + amp);
+          else ctx.lineTo(x, oscY + amp);
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else if (scene === 'valentines-bokeh' || scene === 'autumn-breeze' || scene === 'spring-blossom') {
+        ctx.save();
+        const glowColor =
+          scene === 'valentines-bokeh'
+            ? 'rgba(244, 63, 94, 0.1)'
+            : scene === 'autumn-breeze'
+              ? 'rgba(234, 88, 12, 0.1)'
+              : 'rgba(244, 114, 182, 0.1)';
+        const horizonGlow = ctx.createRadialGradient(width * 0.5, height, 10, width * 0.5, height, width * 0.52);
+        horizonGlow.addColorStop(0, glowColor);
+        horizonGlow.addColorStop(1, 'transparent');
+        ctx.fillStyle = horizonGlow;
+        ctx.fillRect(0, height - 200, width, 200);
+        ctx.restore();
       }
 
       /* -------- EXPANDING PULSE RINGS -------- */

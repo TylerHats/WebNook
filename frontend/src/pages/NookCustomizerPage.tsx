@@ -19,7 +19,9 @@ import {
   MEDIA_FRAME_OPTIONS,
   MEDIA_FILTER_OPTIONS,
   getLayoutOptionsForCount,
-  getDefaultLayoutForCount
+  getDefaultLayoutForCount,
+  getFilterCss,
+  resolveItemFilter
 } from '../components/widgets/MediaGalleryWidget';
 import { ImageCropModal } from '../components/ui/ImageCropModal';
 import { CustomSelect } from '../components/ui/CustomSelect';
@@ -3089,7 +3091,10 @@ export const NookCustomizerPage: React.FC = () => {
                   {/* Per-Item List Editor (Reorder, Re-Crop retaining original, Caption, Filter, Remove) */}
                   {items.length > 0 && (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
-                      {items.map((item, itemIdx) => (
+                      {items.map((item, itemIdx) => {
+                        const effectiveItemFilter = resolveItemFilter(item.filter, c.filter_preset);
+                        const itemFilterCss = getFilterCss(effectiveItemFilter);
+                        return (
                         <div
                           key={item.id || itemIdx}
                           style={{
@@ -3111,14 +3116,20 @@ export const NookCustomizerPage: React.FC = () => {
                                   muted
                                   playsInline
                                   preload="metadata"
-                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover', filter: itemFilterCss }}
                                 />
                                 <span style={{ position: 'absolute', top: '4px', left: '4px', background: 'rgba(15,23,42,0.8)', borderRadius: '4px', padding: '2px 5px', fontSize: '0.68rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
                                   <Film size={11} /> Video
                                 </span>
                               </>
                             ) : (
-                              <img src={item.url} alt={item.caption || 'Gallery item'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              <div
+                                className="media-tile-filter-layer"
+                                data-filter={effectiveItemFilter}
+                                style={{ filter: itemFilterCss }}
+                              >
+                                <img src={item.url} alt={item.caption || 'Gallery item'} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                              </div>
                             )}
                           </div>
 
@@ -3267,7 +3278,8 @@ export const NookCustomizerPage: React.FC = () => {
                             </div>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 

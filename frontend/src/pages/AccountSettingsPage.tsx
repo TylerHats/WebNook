@@ -1568,7 +1568,7 @@ export const AccountSettingsPage: React.FC = () => {
                   <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: 'var(--accent-color)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <span>{brandAppName}</span>
                     <span style={{ fontSize: '0.75rem', padding: '0.15rem 0.55rem', borderRadius: '12px', background: 'var(--accent-color)', color: '#fff', fontWeight: 700 }}>
-                      {aboutInfo?.currentVersion || 'v3.7.0'}
+                      {aboutInfo?.currentVersion || 'v3.7.1'}
                     </span>
                   </h3>
                   <div style={{ fontSize: '0.78rem', opacity: 0.7, marginTop: '2px' }}>Powered by WebNook • Cozy Social Spaces</div>
@@ -1603,7 +1603,7 @@ export const AccountSettingsPage: React.FC = () => {
                       <span>Current Release</span>
                     </div>
                     <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent-color)' }}>
-                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.7.0'}
+                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.7.1'}
                     </div>
                   </div>
                 </div>
@@ -1615,7 +1615,7 @@ export const AccountSettingsPage: React.FC = () => {
                     <span>Latest Release Notes & Features:</span>
                   </div>
                   <p style={{ fontSize: '0.83rem', lineHeight: 1.5, opacity: 0.9, margin: 0, whiteSpace: 'pre-wrap' }}>
-                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.7.0 delivers Theme Engine v2 across 34 handcrafted themes (unique SVG cursors & pointer trails, procedural canvas/SVG ambient scenes, Web Audio synth FX, and bottom-right Easter Eggs on every theme including Win9X), the Media Gallery Card (1–5 photos/videos with Pick from Media Library, retained originals, frames/filters, and MP4 + WebP posters), and configurable Admin Storage Over-Provisioning.'}
+                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.7.1 fixes Media Gallery image filters across every theme (including Win9X) with live Customizer thumbnail previews, and enriches all 33 non-Win9X themes with art-directed scenic SVG silhouettes, skylines, and atmospheric canvas layers.'}
                   </p>
                 </div>
 

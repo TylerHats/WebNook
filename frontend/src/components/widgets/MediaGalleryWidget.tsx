@@ -67,20 +67,30 @@ export const MEDIA_FILTER_OPTIONS: Array<{ value: MediaFilterPreset; label: stri
   { value: 'vivid', label: 'Vivid Pop' }
 ];
 
+export function resolveItemFilter(
+  itemFilter?: MediaFilterPreset | 'inherit',
+  galleryFilter?: MediaFilterPreset
+): MediaFilterPreset {
+  if (itemFilter && itemFilter !== 'inherit') {
+    return itemFilter;
+  }
+  return galleryFilter || 'none';
+}
+
 export function getFilterCss(preset?: MediaFilterPreset | 'inherit'): string {
   switch (preset) {
     case 'warm':
-      return 'sepia(0.18) saturate(1.22) brightness(1.04)';
+      return 'sepia(0.35) saturate(1.4) brightness(1.06) contrast(1.04)';
     case 'vintage':
-      return 'sepia(0.45) contrast(1.06) brightness(0.95) saturate(0.88)';
+      return 'sepia(0.65) contrast(1.15) brightness(0.9) saturate(0.75)';
     case 'bw':
-      return 'grayscale(1) contrast(1.12)';
+      return 'grayscale(1) contrast(1.2)';
     case 'cool':
-      return 'hue-rotate(12deg) saturate(1.08) contrast(1.04) brightness(1.02)';
+      return 'saturate(0.76) contrast(1.14) brightness(1.06) hue-rotate(-14deg)';
     case 'dreamy':
-      return 'saturate(1.15) brightness(1.08) contrast(0.92)';
+      return 'brightness(1.12) contrast(0.86) saturate(1.28) sepia(0.08)';
     case 'vivid':
-      return 'saturate(1.42) contrast(1.1)';
+      return 'saturate(1.75) contrast(1.16) brightness(1.03)';
     default:
       return 'none';
   }
@@ -181,6 +191,8 @@ export const MediaGalleryWidget: React.FC<MediaGalleryWidgetProps> = ({
   }
 
   const activeLightboxItem = lightboxIdx !== null ? safeItems[lightboxIdx] : null;
+  const activeLightboxFilter = activeLightboxItem ? resolveItemFilter(activeLightboxItem.filter, filterPreset) : 'none';
+  const activeLightboxFilterCss = getFilterCss(activeLightboxFilter);
 
   return (
     <div className="nook-panel">
@@ -193,8 +205,8 @@ export const MediaGalleryWidget: React.FC<MediaGalleryWidgetProps> = ({
 
       <div className={`media-gallery-grid layout-${effectiveLayout}`}>
         {safeItems.map((item, idx) => {
-          const itemFilterPreset = item.filter && item.filter !== 'inherit' ? item.filter : filterPreset;
-          const filterCss = getFilterCss(itemFilterPreset);
+          const effectiveFilter = resolveItemFilter(item.filter, filterPreset);
+          const filterCss = getFilterCss(effectiveFilter);
           const isVideo = item.media_type === 'video';
 
           return (
@@ -234,12 +246,13 @@ export const MediaGalleryWidget: React.FC<MediaGalleryWidgetProps> = ({
                     title={item.caption || 'View full media'}
                     aria-label={item.caption || `View gallery photo ${idx + 1}`}
                   >
-                    <img
-                      src={item.url}
-                      alt={item.caption || `Gallery item ${idx + 1}`}
-                      loading="lazy"
-                      style={{ filter: filterCss }}
-                    />
+                    <span className="media-tile-filter-layer" data-filter={effectiveFilter} style={{ filter: filterCss }}>
+                      <img
+                        src={item.url}
+                        alt={item.caption || `Gallery item ${idx + 1}`}
+                        loading="lazy"
+                      />
+                    </span>
                   </button>
                 )}
               </div>
@@ -343,29 +356,26 @@ export const MediaGalleryWidget: React.FC<MediaGalleryWidgetProps> = ({
                     maxHeight: '72vh',
                     display: 'block',
                     borderRadius: '6px',
-                    filter: getFilterCss(
-                      activeLightboxItem.filter && activeLightboxItem.filter !== 'inherit'
-                        ? activeLightboxItem.filter
-                        : filterPreset
-                    )
+                    filter: activeLightboxFilterCss
                   }}
                 />
               ) : (
-                <img
-                  src={activeLightboxItem.url}
-                  alt={activeLightboxItem.caption || 'Full resolution media'}
-                  style={{
-                    maxWidth: '78vw',
-                    maxHeight: '72vh',
-                    objectFit: 'contain',
-                    display: 'block',
-                    filter: getFilterCss(
-                      activeLightboxItem.filter && activeLightboxItem.filter !== 'inherit'
-                        ? activeLightboxItem.filter
-                        : filterPreset
-                    )
-                  }}
-                />
+                <div
+                  className="media-tile-filter-layer media-lightbox-filter-wrap"
+                  data-filter={activeLightboxFilter}
+                  style={{ filter: activeLightboxFilterCss }}
+                >
+                  <img
+                    src={activeLightboxItem.url}
+                    alt={activeLightboxItem.caption || 'Full resolution media'}
+                    style={{
+                      maxWidth: '78vw',
+                      maxHeight: '72vh',
+                      objectFit: 'contain',
+                      display: 'block'
+                    }}
+                  />
+                </div>
               )}
             </div>
 

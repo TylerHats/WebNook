@@ -276,18 +276,18 @@ router.get('/about', async (req: Request, res: Response) => {
     const channel = channelRow?.value || 'stable';
 
     const installedVersionRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_version"');
-    let currentPkgVersion = '3.7.0';
+    let currentPkgVersion = '3.7.1';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
     } catch {}
 
-    const version = currentPkgVersion || installedVersionRow?.value || '3.7.0';
+    const version = currentPkgVersion || installedVersionRow?.value || '3.7.1';
 
     const latestRelease = {
       tag: version.startsWith('v') ? version : `v${version}`,
       name: `WebNook ${version.startsWith('v') ? version : `v${version}`}`,
-      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Delivers Theme Engine v2 across 34 handcrafted themes (34 unique SVG cursors & pointer trails including Win9X cursor ghosts, procedural sunbeams/fairy-lights/aurora scenes, custom click bursts, Web Audio synth FX, and bottom-right Easter Eggs on every theme), the new Media Gallery Card (1–5 photos/videos with Pick from Media Library, non-mandatory square crop retaining originals, 7 theme frames & filters, and H.264/AAC MP4 + WebP poster thumbnails), and Admin Storage Over-Provisioning with red over-quota alerts.`,
+      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Fixes Media Gallery image filters across all themes (moving photo filters onto a wrapper layer above Win9X's scanline reveal animation plus live Customizer thumbnail previews) and upgrades all 33 non-Win9X themes with art-directed SVG silhouettes, horizon skylines, and moving canvas atmosphere (Win9X Classic preserved intact).`,
       published_at: new Date().toISOString()
     };
 

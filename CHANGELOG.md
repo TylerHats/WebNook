@@ -2,6 +2,18 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [3.7.1] - 2026-12-09
+
+### Media Gallery Filter Fix
+- **Consistent Cross-Theme Image & Video Filters (`MediaGalleryWidget.tsx`, `themeEngine.css`):** Moved photo CSS filters onto a dedicated `.media-tile-filter-layer` wrapper (`resolveItemFilter`, `getFilterCss`) so CSS animation keyframe precedence in **Win9X Classic** (`win9xScanlineReveal`) no longer overrides card-wide (`filter_preset`) or per-item (`item.filter`) filters while keeping Win9X's dial-up image reveal intact.
+- **Tuned Presets, Washes & Customizer Previews (`NookCustomizerPage.tsx`):** Tuned all 6 non-default presets (`warm`, `vintage`, `bw`, `cool`, `dreamy`, `vivid`), added subtle non-interactive color-grade washes for `warm`/`cool`/`dreamy`/`vintage`, and wired live filter previews directly onto per-item editor thumbnails and the fullscreen Lightbox.
+
+### 33-Theme Scenic Backgrounds & Canvas Atmosphere
+- **Art-Directed SVG Silhouettes & Horizon Scenes (`ThemeAmbientScenes.tsx`):** Upgraded all 33 non-Win9X themes (preserving **Win9X Classic** intact) with crisp, low-opacity perimeter and horizon SVG scenes behind Nook cards — including a layered Christmas tree silhouette with glowing topper star, twinkling ornaments & snowbanks (`christmas-fairy-lights`), breathing theatrical stage curtains & crescent astrolabe (`velvet-celestial`), arched café windowpane, Edison pendant lamps & espresso cup seated beneath rising steam (`coffee-roastery`), Victorian conservatory mullions & corner foliage (`greenhouse-sunbeams`), jagged wireframe mountain peaks (`synthwave-horizon`), autumn woodland hills, cherry blossom boughs, swaying palms & island cove, snow-capped alpine peaks, haunted manor hilltop, stained-glass Star of David rosette, pagoda eaves, midnight & cyberpunk city skylines, ringed gas planet nebula, seabed kelp & coral polyps, Frutiger emerald hills, Fluent Bloom centerpiece, editorial botanical framing, Gatsby Art Deco sunburst rays, and Y2K butterflies/ribbons.
+- **Enriched Moving Canvas Layers (`ThemeAmbientCanvas.tsx`):** Added slow stage-light ribbons (`velvet-celestial`), café sunbeam & steam wisps (`coffee-roastery`), hearth glow (`christmas-fairy-lights`), sweeping neon skyscraper searchlights (`cyberpunk-rain`, `fireworks-sky`), seabed caustic shafts (`abyss-bioluminescence`), undulating frosted waves (`glassmorphism-prisms`, `liquid-glass-caustics`, `material-shapes`), live oscilloscope trace (`crt-matrix-terminal`), and warm horizon glows (`valentines-bokeh`, `autumn-breeze`, `spring-blossom`).
+
+---
+
 ## [3.7.0] - 2026-12-09
 
 ### Theme Engine v2 & Visual Uniqueness
