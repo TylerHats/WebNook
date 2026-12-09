@@ -15,8 +15,6 @@ export const autumnTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-autumn',
   previewStyle: {
     fontFamily: 'Inter, sans-serif',
@@ -29,5 +27,30 @@ export const autumnTheme: ThemeDefinition = {
     accentGlow: '0 0 16px rgba(234, 88, 12, 0.4)',
     badge: '🍁',
     decorIcons: ['🍁', '🍂', '🌾']
+  },
+  scene: 'autumn-breeze',
+  cursor: {
+    preset: 'maple-leaf',
+    trail: 'botanical-motes',
+    trailColor: 'rgba(234, 88, 12, 0.72)',
+    trailSecondaryColor: 'rgba(245, 158, 11, 0.55)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'petals',
+    color: '#ea580c',
+    secondaryColor: '#f59e0b'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'triangle', startFreq: 280, endFreq: 140, duration: 0.06, volume: 0.14 },
+    guestbook: { kind: 'sequence', waveform: 'triangle', notes: [329.63, 392, 493.88, 587.33, 739.99], duration: 0.28, spacing: 0.045, volume: 0.085 },
+    easterEgg: { kind: 'sequence', waveform: 'triangle', notes: [329.63, 392, 493.88, 587.33, 739.99], duration: 0.28, spacing: 0.045, volume: 0.085 }
+  },
+  easterEgg: {
+    charm: '🥧',
+    hint: 'Jump in the leaf pile',
+    messages: ['Crunched into the coziest autumn leaf pile! 🍁', 'Fresh pumpkin spice slice served 🥧', 'Crisp sweater-weather breeze arrived 🍂'],
+    burstIcons: ['🍁', '🍂', '🥧', '☕'],
+    special: 'petal_gust'
   }
 };

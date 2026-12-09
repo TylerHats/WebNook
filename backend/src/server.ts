@@ -174,14 +174,18 @@ app.use('/api', (req, res, next) => {
   return next();
 });
 
-const AUDIO_CONTENT_TYPES: Record<string, string> = {
+const MEDIA_CONTENT_TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
   '.m4a': 'audio/mp4',
   '.aac': 'audio/aac',
   '.flac': 'audio/flac',
-  '.webm': 'audio/webm'
+  '.webm': 'audio/webm',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg'
 };
 
 // Static Asset Directories
@@ -206,11 +210,12 @@ app.get('/uploads/:filename', async (req, res) => {
       filename: string;
       user_id: number;
       kind: string;
+      mime_type: string;
       conversation_id: number | null;
       is_disabled: number;
       visibility_nook: string;
     }>(
-      `SELECT up.id, up.filename, up.user_id, up.kind, up.conversation_id,
+      `SELECT up.id, up.filename, up.user_id, up.kind, up.mime_type, up.conversation_id,
               u.is_disabled, COALESCE(n.visibility_nook, 'private') as visibility_nook
        FROM uploads up
        JOIN users u ON u.id = up.user_id
@@ -292,10 +297,12 @@ app.get('/uploads/:filename', async (req, res) => {
       return res.status(404).send('File not found');
     }
 
-    // Safe headers + private cache enabling reliable HTML5 <audio> Range streaming
+    // Safe headers + private cache enabling reliable HTML5 <audio> and <video> Range streaming
     const ext = path.extname(rawFilename).toLowerCase();
-    if (AUDIO_CONTENT_TYPES[ext]) {
-      res.setHeader('Content-Type', AUDIO_CONTENT_TYPES[ext]);
+    if (uploadRow?.mime_type && (uploadRow.mime_type.startsWith('video/') || uploadRow.mime_type.startsWith('audio/'))) {
+      res.setHeader('Content-Type', uploadRow.mime_type);
+    } else if (MEDIA_CONTENT_TYPES[ext]) {
+      res.setHeader('Content-Type', MEDIA_CONTENT_TYPES[ext]);
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader(

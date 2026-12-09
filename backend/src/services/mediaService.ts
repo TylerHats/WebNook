@@ -20,6 +20,9 @@ export interface ProcessedMediaResult {
   filename: string;
   sizeBytes: number;
   mimeType: string;
+  posterFilename?: string;
+  posterSizeBytes?: number;
+  posterMimeType?: string;
 }
 
 function withFfmpegSlot<T>(fn: () => Promise<T>): Promise<T> {
@@ -146,14 +149,41 @@ function detectAudioFormat(filePath: string): { ext: '.mp3' | '.wav' | '.ogg' | 
   return null;
 }
 
-function runFfmpeg(args: string[]): Promise<NodeJS.ErrnoException | null> {
+function detectVideoFormat(filePath: string): { ext: '.mp4' | '.mov' | '.webm' | '.ogv'; mime: string } | null {
+  const buf = readMagicHeader(filePath, 16);
+  if (!buf || buf.length < 4) return null;
+
+  // ISO Base Media / MP4 / MOV: ....ftyp<brand>
+  if (buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('ascii');
+    if (brand === 'M4A ') return null;
+    if (brand === 'qt  ') {
+      return { ext: '.mov', mime: 'video/quicktime' };
+    }
+    return { ext: '.mp4', mime: 'video/mp4' };
+  }
+
+  // WebM / Matroska EBML: 1A 45 DF A3
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return { ext: '.webm', mime: 'video/webm' };
+  }
+
+  // Ogg Video: OggS
+  if (buf.subarray(0, 4).toString('ascii') === 'OggS') {
+    return { ext: '.ogv', mime: 'video/ogg' };
+  }
+
+  return null;
+}
+
+function runFfmpeg(args: string[], timeoutMs = 45000): Promise<NodeJS.ErrnoException | null> {
   return withFfmpegSlot(
     () =>
       new Promise((resolve) => {
         execFile(
           FFMPEG_PATH,
           args,
-          { maxBuffer: 5 * 1024 * 1024, timeout: 45000, killSignal: 'SIGKILL' },
+          { maxBuffer: 5 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL' },
           (err) => {
             resolve((err as NodeJS.ErrnoException) || null);
           }
@@ -343,5 +373,123 @@ export async function processAudioUpload(
     safeUnlink(inputPath);
     console.error('[MediaService Error] Fallback audio copy failed:', copyErr);
     throw new InvalidMediaError('Failed to save uploaded audio file.');
+  }
+}
+
+/**
+ * Validates video magic bytes, transcodes to web-safe H.264/AAC MP4 (capped at 90s & 1280px max dimension, even dims, faststart),
+ * and deletes the original temporary upload. Falls back to the verified-magic original only when FFmpeg is absent (ENOENT).
+ */
+export async function processVideoUpload(
+  inputPath: string,
+  targetDir: string,
+  filenamePrefix: string
+): Promise<ProcessedMediaResult> {
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+
+  const detected = detectVideoFormat(inputPath);
+  if (!detected) {
+    safeUnlink(inputPath);
+    throw new InvalidMediaError('Invalid or unsupported video file. Uploaded bytes do not match MP4, WebM, MOV, or Ogg video.');
+  }
+
+  const suffix = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const outputFilename = `${filenamePrefix}_${suffix}.mp4`;
+  const outputPath = path.join(targetDir, outputFilename);
+
+  const error = await runFfmpeg(
+    [
+      '-i', inputPath,
+      '-t', '90',
+      '-vf', "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-crf', '26',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-movflags', '+faststart',
+      '-y', outputPath
+    ],
+    90000
+  );
+
+  if (!error && fs.existsSync(outputPath)) {
+    const stat = fs.statSync(outputPath);
+    if (stat.size > 0) {
+      safeUnlink(inputPath);
+
+      // Best-effort lightweight WebP poster frame for crisp iOS/Safari & card previews
+      const posterFilename = `${filenamePrefix}_poster_${suffix}.webp`;
+      const posterPath = path.join(targetDir, posterFilename);
+      const extractPoster = async (seekSec: string): Promise<number> => {
+        const pErr = await runFfmpeg(
+          [
+            '-ss', seekSec,
+            '-i', outputPath,
+            '-frames:v', '1',
+            '-vf', "scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease",
+            '-c:v', 'libwebp',
+            '-lossless', '0',
+            '-quality', '78',
+            '-y', posterPath
+          ],
+          20000
+        );
+        if (!pErr && fs.existsSync(posterPath)) {
+          const pStat = fs.statSync(posterPath);
+          if (pStat.size > 0) return pStat.size;
+        }
+        safeUnlink(posterPath);
+        return 0;
+      };
+
+      let posterSize = await extractPoster('00:00:00.1');
+      if (posterSize <= 0) {
+        posterSize = await extractPoster('00:00:00');
+      }
+
+      return {
+        filename: outputFilename,
+        sizeBytes: stat.size,
+        mimeType: 'video/mp4',
+        ...(posterSize > 0
+          ? {
+              posterFilename,
+              posterSizeBytes: posterSize,
+              posterMimeType: 'image/webp'
+            }
+          : {})
+      };
+    }
+  }
+
+  safeUnlink(outputPath);
+
+  if (error?.code !== 'ENOENT') {
+    safeUnlink(inputPath);
+    throw new InvalidMediaError('Video processing failed. Please upload a valid MP4, WebM, MOV, or Ogg video file.');
+  }
+
+  console.warn('[MediaService Warning] FFmpeg binary not found, falling back to verified video copy.');
+  const fallbackFilename = `${filenamePrefix}_${suffix}${detected.ext}`;
+  const fallbackPath = path.join(targetDir, fallbackFilename);
+
+  try {
+    fs.copyFileSync(inputPath, fallbackPath);
+    const stat = fs.statSync(fallbackPath);
+    safeUnlink(inputPath);
+    return {
+      filename: fallbackFilename,
+      sizeBytes: stat.size,
+      mimeType: detected.mime
+    };
+  } catch (copyErr) {
+    safeUnlink(fallbackPath);
+    safeUnlink(inputPath);
+    console.error('[MediaService Error] Fallback video copy failed:', copyErr);
+    throw new InvalidMediaError('Failed to save uploaded video file.');
   }
 }

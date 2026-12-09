@@ -13,17 +13,44 @@ export type UploadKind =
   | 'music'
   | 'group_avatar'
   | 'media'
+  | 'media_orig'
+  | 'media_poster'
   | 'other';
+
+function fmtMb(bytes: number): string {
+  return (Math.max(0, bytes) / (1024 * 1024)).toFixed(2);
+}
 
 export class QuotaExceededError extends Error {
   status = 413;
   usedBytes: number;
   quotaBytes: number;
-  constructor(usedBytes: number, quotaBytes: number) {
+  hardCapBytes: number;
+  overprovisionPct: number;
+  incomingBytes: number;
+  constructor(
+    usedBytes: number,
+    quotaBytes: number,
+    hardCapBytes: number = quotaBytes,
+    overprovisionPct: number = 0,
+    incomingBytes: number = 0
+  ) {
     const quotaMb = Math.round(quotaBytes / (1024 * 1024));
-    super(`Media storage quota exceeded (${quotaMb} MB limit). Please free up unused media in your Media Library.`);
+    const hardCapMb = (hardCapBytes / (1024 * 1024)).toFixed(1);
+    const projectedMb = fmtMb(usedBytes + incomingBytes);
+    const incPart = incomingBytes > 0 ? `Adding ${fmtMb(incomingBytes)} MB would bring total storage to ${projectedMb} MB, exceeding` : 'Storage usage exceeds';
+    const overprovPart =
+      overprovisionPct > 0
+        ? ` (including ${overprovisionPct}% over-provisioning allowance up to ${hardCapMb} MB hard cap)`
+        : '';
+    super(
+      `Storage cap exceeded: ${incPart} your ${quotaMb} MB limit${overprovPart}. Please delete unused files in your Media Library first.`
+    );
     this.usedBytes = usedBytes;
     this.quotaBytes = quotaBytes;
+    this.hardCapBytes = hardCapBytes;
+    this.overprovisionPct = overprovisionPct;
+    this.incomingBytes = incomingBytes;
   }
 }
 
@@ -31,7 +58,11 @@ export interface QuotaStatus {
   usedBytes: number;
   quotaBytes: number;
   quotaMb: number;
+  overprovisionPct: number;
+  hardCapBytes: number;
+  hardCapMb: number;
   percentUsed: number;
+  overQuota: boolean;
   fileCount: number;
 }
 
@@ -42,15 +73,40 @@ export async function getUserQuotaStatus(userId: number): Promise<QuotaStatus> {
   );
   const usedBytes = row?.total_bytes || 0;
   const fileCount = row?.file_count || 0;
-  const quotaMb = getCachedSettingsSync().media_quota_mb;
+  const cached = getCachedSettingsSync();
+  const quotaMb = cached.media_quota_mb;
+  const overprovisionPct = cached.media_overprovision_pct ?? 10;
   const quotaBytes = quotaMb > 0 ? quotaMb * 1024 * 1024 : 0;
-  const percentUsed = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 1000) / 10) : 0;
+  const hardCapBytes = quotaBytes > 0 ? Math.round(quotaBytes * (1 + overprovisionPct / 100)) : 0;
+  const hardCapMb = Math.round((hardCapBytes / (1024 * 1024)) * 10) / 10;
+  const percentUsed = quotaBytes > 0 ? Math.round((usedBytes / quotaBytes) * 1000) / 10 : 0;
+  const overQuota = quotaBytes > 0 && usedBytes > quotaBytes;
   return {
     usedBytes,
     quotaBytes,
     quotaMb,
+    overprovisionPct,
+    hardCapBytes,
+    hardCapMb,
     percentUsed,
+    overQuota,
     fileCount
+  };
+}
+
+export async function buildUploadQuotaMeta(userId: number): Promise<{
+  quota: QuotaStatus;
+  over_quota: boolean;
+  quota_warning: string | null;
+}> {
+  const quota = await getUserQuotaStatus(userId);
+  if (!quota.overQuota) {
+    return { quota, over_quota: false, quota_warning: null };
+  }
+  return {
+    quota,
+    over_quota: true,
+    quota_warning: `Storage warning: You are over your ${quota.quotaMb} MB quota (${fmtMb(quota.usedBytes)} MB used / ${quota.hardCapMb} MB max cap with +${quota.overprovisionPct}% over-provisioning). Further large uploads may be blocked until you clean up unused files.`
   };
 }
 
@@ -72,8 +128,14 @@ function runSerializedForUser<T>(userId: number, fn: () => Promise<T>): Promise<
 export async function assertWithinQuota(userId: number, additionalBytes: number): Promise<void> {
   const status = await getUserQuotaStatus(userId);
   const reserved = reservedBytesByUser.get(userId) || 0;
-  if (status.quotaBytes > 0 && status.usedBytes + reserved + additionalBytes > status.quotaBytes) {
-    throw new QuotaExceededError(status.usedBytes + reserved, status.quotaBytes);
+  if (status.quotaBytes > 0 && status.usedBytes + reserved + additionalBytes > status.hardCapBytes) {
+    throw new QuotaExceededError(
+      status.usedBytes + reserved,
+      status.quotaBytes,
+      status.hardCapBytes,
+      status.overprovisionPct,
+      additionalBytes
+    );
   }
 }
 
@@ -82,8 +144,14 @@ export async function reserveQuotaBytes(userId: number, estimatedBytes: number):
   return runSerializedForUser(userId, async () => {
     const status = await getUserQuotaStatus(userId);
     const currentReserved = reservedBytesByUser.get(userId) || 0;
-    if (status.quotaBytes > 0 && status.usedBytes + currentReserved + est > status.quotaBytes) {
-      throw new QuotaExceededError(status.usedBytes + currentReserved, status.quotaBytes);
+    if (status.quotaBytes > 0 && status.usedBytes + currentReserved + est > status.hardCapBytes) {
+      throw new QuotaExceededError(
+        status.usedBytes + currentReserved,
+        status.quotaBytes,
+        status.hardCapBytes,
+        status.overprovisionPct,
+        est
+      );
     }
     reservedBytesByUser.set(userId, currentReserved + est);
     let released = false;
@@ -102,8 +170,14 @@ export async function assertFinalSizeWithinQuota(userId: number, finalBytes: num
   const finalSize = Math.max(0, Math.round(finalBytes || 0));
   await runSerializedForUser(userId, async () => {
     const status = await getUserQuotaStatus(userId);
-    if (status.quotaBytes > 0 && status.usedBytes + finalSize > status.quotaBytes) {
-      throw new QuotaExceededError(status.usedBytes, status.quotaBytes);
+    if (status.quotaBytes > 0 && status.usedBytes + finalSize > status.hardCapBytes) {
+      throw new QuotaExceededError(
+        status.usedBytes,
+        status.quotaBytes,
+        status.hardCapBytes,
+        status.overprovisionPct,
+        finalSize
+      );
     }
   });
 }

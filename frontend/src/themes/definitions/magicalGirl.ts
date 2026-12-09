@@ -15,8 +15,6 @@ export const magicalGirlTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'magical-girl',
-  animationPreset: 'magical-girl',
   cssClass: 'theme-magical-girl',
   previewStyle: {
     fontFamily: "'Fredoka', sans-serif",
@@ -28,6 +26,31 @@ export const magicalGirlTheme: ThemeDefinition = {
     cardBg: '#fff8fa',
     badge: '✨',
     decorIcons: ['✨', '🌙', '🪄']
+  },
+  scene: 'magical-girl-prism',
+  cursor: {
+    preset: 'star-wand',
+    trail: 'sparkle-dust',
+    trailColor: 'rgba(250, 204, 21, 0.85)',
+    trailSecondaryColor: 'rgba(244, 114, 182, 0.72)',
+    trailDensity: 'high'
+  },
+  clickBurst: {
+    style: 'star-burst',
+    color: '#facc15',
+    secondaryColor: '#f472b6'
+  },
+  sound: {
+    click: { kind: 'sequence', waveform: 'sine', notes: [523.25, 659.25, 783.99, 1046.5, 1318.51], duration: 0.25, spacing: 0.05, volume: 0.1 },
+    guestbook: { kind: 'sequence', waveform: 'triangle', notes: [659.25, 783.99, 987.77, 1318.5, 1567.98], duration: 0.26, spacing: 0.045, volume: 0.085 },
+    easterEgg: { kind: 'sequence', waveform: 'triangle', notes: [659.25, 783.99, 987.77, 1318.5, 1567.98], duration: 0.26, spacing: 0.045, volume: 0.085 }
+  },
+  easterEgg: {
+    charm: '🪄',
+    hint: 'Cast Moon Prism Transformation!',
+    messages: ['✨ Moon Prism Power :: Make Up! 🪄', 'Starlight shield charged to 100% 💖', 'Rainbow ribbon barrier activated 🌈'],
+    burstIcons: ['🪄', '✨', '💖', '🌙'],
+    special: 'rainbow_arc'
   },
   defaultCardTitles: {
     bio: 'Starlight Profile',

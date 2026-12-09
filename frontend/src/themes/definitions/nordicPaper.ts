@@ -15,8 +15,6 @@ export const nordicPaperTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-nordic-paper',
   previewStyle: {
     fontFamily: "'Playfair Display', Georgia, serif",
@@ -29,6 +27,31 @@ export const nordicPaperTheme: ThemeDefinition = {
     accentGlow: '0 6px 18px rgba(120, 90, 55, 0.12)',
     badge: '📰',
     decorIcons: ['🖋️', '📄', '🕊️']
+  },
+  scene: 'nordic-editorial',
+  cursor: {
+    preset: 'fountain-nib',
+    trail: 'ink-dots',
+    trailColor: 'rgba(194, 65, 12, 0.45)',
+    trailSecondaryColor: 'rgba(120, 90, 55, 0.35)',
+    trailDensity: 'low'
+  },
+  clickBurst: {
+    style: 'ring',
+    color: '#c2410c',
+    secondaryColor: '#d6cbb8'
+  },
+  sound: {
+    click: { kind: 'noise_burst', duration: 0.045, filterFreq: 1800, volume: 0.13 },
+    guestbook: { kind: 'preset', presetName: 'nordicPaperTurn' },
+    easterEgg: { kind: 'preset', presetName: 'nordicPaperTurn' }
+  },
+  easterEgg: {
+    charm: '🖋️',
+    hint: 'Flip the archival page',
+    messages: ['Footnote discovered on page 42 📄', 'Fresh fountain ink refilled 🖋️', 'Quiet afternoon tea edition ☕'],
+    burstIcons: ['🖋️', '📄', '☕', '🕊️'],
+    special: 'ink_flourish'
   },
   defaultCardTitles: {
     bio: 'Editorial Note',

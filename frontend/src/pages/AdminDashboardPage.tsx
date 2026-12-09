@@ -154,7 +154,8 @@ export const AdminDashboardPage: React.FC = () => {
     module_bulletins_enabled: 'true',
     module_activity_feed_enabled: 'true',
     module_media_library_enabled: 'true',
-    media_quota_mb: '100'
+    media_quota_mb: '100',
+    media_overprovision_pct: '10'
   });
   const [isBumpingLegal, setIsBumpingLegal] = useState(false);
 
@@ -1880,7 +1881,7 @@ export const AdminDashboardPage: React.FC = () => {
                 </label>
               ))}
             </div>
-            <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+            <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
               <div style={{ width: '220px' }}>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.3rem' }}>User Media Storage Quota (MB)</label>
                 <input
@@ -1891,11 +1892,25 @@ export const AdminDashboardPage: React.FC = () => {
                   style={{ width: '100%', padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
                 />
               </div>
+              <div style={{ width: '250px' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.3rem' }}>Storage Over-Provisioning Allowance (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={settings.media_overprovision_pct ?? '10'}
+                  onChange={e => setSettings({ ...settings, media_overprovision_pct: e.target.value })}
+                  style={{ width: '100%', padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
+                />
+              </div>
               <button type="button" onClick={handleSaveSettings} className="btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
                 <Save size={15} />
                 <span>Save Module &amp; Quota Settings</span>
               </button>
             </div>
+            <p style={{ fontSize: '0.76rem', opacity: 0.72, margin: '0 0 1.25rem 0' }}>
+              Uploads exceeding the base quota (up to +{settings.media_overprovision_pct ?? '10'}% hard cap) warn the user and turn their Media Library usage red. Set to 0% for strict hard blocks at base quota.
+            </p>
 
             <div style={{ background: 'rgba(255,255,255,0.04)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.6rem' }}>

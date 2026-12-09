@@ -15,8 +15,6 @@ export const crtTerminalTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-crt-terminal',
   previewStyle: {
     fontFamily: "'VT323', 'JetBrains Mono', monospace",
@@ -29,6 +27,31 @@ export const crtTerminalTheme: ThemeDefinition = {
     accentGlow: '0 0 14px rgba(51, 255, 102, 0.45)',
     badge: '🖥️',
     decorIcons: ['💾', '>_', '📟']
+  },
+  scene: 'crt-matrix-terminal',
+  cursor: {
+    preset: 'crt-block',
+    trail: 'pixel-blocks',
+    trailColor: 'rgba(51, 255, 102, 0.65)',
+    trailSecondaryColor: 'rgba(125, 255, 155, 0.35)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'pixels',
+    color: '#33ff66',
+    secondaryColor: '#bbf7d0'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'square', startFreq: 1450, endFreq: 520, duration: 0.025, volume: 0.07 },
+    guestbook: { kind: 'sequence', waveform: 'square', notes: [880, 1320], duration: 0.075, spacing: 0.08, volume: 0.06 },
+    easterEgg: { kind: 'sequence', waveform: 'square', notes: [880, 1320], duration: 0.075, spacing: 0.08, volume: 0.06 }
+  },
+  easterEgg: {
+    charm: '📟',
+    hint: 'Execute sysctl_ping()',
+    messages: ['> ROOT SHELL GRANTED // WELCOME_SYSOP', '> PHOSPHOR REFRESH: 60Hz LOCKED', '> ALL DAEMONS GREEN [200 OK]'],
+    burstIcons: ['🖥️', '💾', '📟', '⚡'],
+    special: 'crt_reboot'
   },
   defaultCardTitles: {
     bio: 'README.TXT // SYSOP',

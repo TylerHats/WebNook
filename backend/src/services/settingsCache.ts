@@ -10,6 +10,7 @@ export interface CachedSettings {
   module_activity_feed_enabled: boolean;
   module_media_library_enabled: boolean;
   media_quota_mb: number;
+  media_overprovision_pct: number;
   loaded: boolean;
 }
 
@@ -23,6 +24,7 @@ const DEFAULT_SETTINGS: CachedSettings = {
   module_activity_feed_enabled: true,
   module_media_library_enabled: true,
   media_quota_mb: 100,
+  media_overprovision_pct: 10,
   loaded: false
 };
 
@@ -58,7 +60,8 @@ export async function loadSettingsCache(): Promise<CachedSettings> {
         'module_bulletins_enabled',
         'module_activity_feed_enabled',
         'module_media_library_enabled',
-        'media_quota_mb'
+        'media_quota_mb',
+        'media_overprovision_pct'
       ];
       const placeholders = keys.map(() => '?').join(',');
       const rows = await query<{ key: string; value: string }>(
@@ -77,6 +80,7 @@ export async function loadSettingsCache(): Promise<CachedSettings> {
 
       const siteUrl = (map.site_url || '').trim().replace(/\/+$/, '');
       const quotaParsed = parseInt(map.media_quota_mb ?? '100', 10);
+      const overprovParsed = parseInt(map.media_overprovision_pct ?? '10', 10);
 
       cachedSettings = {
         site_url: siteUrl,
@@ -88,6 +92,8 @@ export async function loadSettingsCache(): Promise<CachedSettings> {
         module_activity_feed_enabled: map.module_activity_feed_enabled !== 'false',
         module_media_library_enabled: map.module_media_library_enabled !== 'false',
         media_quota_mb: Number.isFinite(quotaParsed) && quotaParsed >= 0 ? quotaParsed : 100,
+        media_overprovision_pct:
+          Number.isFinite(overprovParsed) ? Math.min(100, Math.max(0, overprovParsed)) : 10,
         loaded: true
       };
     } catch {

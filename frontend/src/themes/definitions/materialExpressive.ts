@@ -15,8 +15,6 @@ export const materialExpressiveTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-material-expressive',
   previewStyle: {
     fontFamily: "'Roboto Flex', 'Google Sans', sans-serif",
@@ -29,5 +27,30 @@ export const materialExpressiveTheme: ThemeDefinition = {
     accentGlow: '0 8px 24px rgba(208, 188, 255, 0.4)',
     badge: '🎨',
     decorIcons: ['🎨', '📱', '✨']
+  },
+  scene: 'material-shapes',
+  cursor: {
+    preset: 'material-dot',
+    trail: 'soft-halo',
+    trailColor: 'rgba(208, 188, 255, 0.55)',
+    trailSecondaryColor: 'rgba(255, 180, 171, 0.45)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'particles',
+    color: '#d0bcff',
+    secondaryColor: '#ffb4ab'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'triangle', startFreq: 520, endFreq: 260, duration: 0.05, volume: 0.14 },
+    guestbook: { kind: 'sequence', waveform: 'triangle', notes: [440, 554.37, 659.25, 880], duration: 0.22, spacing: 0.04, volume: 0.085 },
+    easterEgg: { kind: 'sequence', waveform: 'triangle', notes: [440, 554.37, 659.25, 880], duration: 0.22, spacing: 0.04, volume: 0.085 }
+  },
+  easterEgg: {
+    charm: '🎨',
+    hint: 'Remix dynamic palette',
+    messages: ['Dynamic Material tokens remixed 🎨', 'Squircle bounce calibrated 💜', 'Expressive elevation boosted ✨'],
+    burstIcons: ['🎨', '💜', '✨', '🟢'],
+    special: 'material_pop'
   }
 };

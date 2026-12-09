@@ -15,8 +15,6 @@ export const obsidianGoldTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-obsidian-gold',
   previewStyle: {
     fontFamily: "'Playfair Display', Georgia, serif",
@@ -29,6 +27,31 @@ export const obsidianGoldTheme: ThemeDefinition = {
     accentGlow: '0 0 18px rgba(212, 175, 55, 0.35)',
     badge: '🏛️',
     decorIcons: ['⚜️', '✨', '🥂']
+  },
+  scene: 'obsidian-deco',
+  cursor: {
+    preset: 'deco-diamond',
+    trail: 'ink-dots',
+    trailColor: 'rgba(212, 175, 55, 0.65)',
+    trailSecondaryColor: 'rgba(254, 243, 199, 0.4)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'star-burst',
+    color: '#d4af37',
+    secondaryColor: '#fef3c7'
+  },
+  sound: {
+    click: { kind: 'sequence', waveform: 'triangle', notes: [440, 659.25], duration: 0.18, spacing: 0.02, volume: 0.08 },
+    guestbook: { kind: 'sequence', waveform: 'triangle', notes: [293.66, 369.99, 440, 554.37, 659.25], duration: 0.34, spacing: 0.05, volume: 0.08 },
+    easterEgg: { kind: 'sequence', waveform: 'triangle', notes: [293.66, 369.99, 440, 554.37, 659.25], duration: 0.34, spacing: 0.05, volume: 0.08 }
+  },
+  easterEgg: {
+    charm: '⚜️',
+    hint: 'Toast the roaring 20s',
+    messages: ['VIP invitation to the midnight speakeasy 🥂', 'Art Deco filigree polished ⚜️', 'Golden jazz horn solo triggered 🎷'],
+    burstIcons: ['⚜️', '🥂', '✨', '💛'],
+    special: 'deco_shimmer'
   },
   defaultCardTitles: {
     bio: 'Monogram & Dossier',

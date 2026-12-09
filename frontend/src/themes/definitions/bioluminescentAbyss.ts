@@ -15,8 +15,6 @@ export const bioluminescentAbyssTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-bioluminescent-abyss',
   previewStyle: {
     fontFamily: "'Outfit', sans-serif",
@@ -29,6 +27,31 @@ export const bioluminescentAbyssTheme: ThemeDefinition = {
     accentGlow: '0 0 18px rgba(0, 245, 212, 0.45)',
     badge: '🪼',
     decorIcons: ['🪼', '🫧', '🌊']
+  },
+  scene: 'abyss-bioluminescence',
+  cursor: {
+    preset: 'abyss-jelly',
+    trail: 'water-ripples',
+    trailColor: 'rgba(0, 245, 212, 0.72)',
+    trailSecondaryColor: 'rgba(168, 85, 247, 0.5)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'bubbles',
+    color: '#00f5d4',
+    secondaryColor: '#a855f7'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'sine', startFreq: 260, endFreq: 980, duration: 0.085, volume: 0.14 },
+    guestbook: { kind: 'sequence', waveform: 'sine', notes: [329.63, 493.88, 659.25], duration: 0.34, spacing: 0.055, volume: 0.08 },
+    easterEgg: { kind: 'sequence', waveform: 'sine', notes: [329.63, 493.88, 659.25, 987.77], duration: 0.34, spacing: 0.055, volume: 0.08 }
+  },
+  easterEgg: {
+    charm: '🪼',
+    hint: 'Pulse the deep-sea sonar',
+    messages: ['Bioluminescent bloom rippled through the trench 🪼', 'Sonar echo returned at 4,200m depth 🌊', 'Neon jellyfish squadron ascending ✨'],
+    burstIcons: ['🪼', '🫧', '🌊', '💠'],
+    special: 'prism_wave'
   },
   defaultCardTitles: {
     bio: 'Bathysphere Log',

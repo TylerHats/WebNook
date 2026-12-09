@@ -15,8 +15,6 @@ export const halloweenTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-halloween',
   previewStyle: {
     fontFamily: "'Space Grotesk', sans-serif",
@@ -29,6 +27,31 @@ export const halloweenTheme: ThemeDefinition = {
     accentGlow: '0 0 18px rgba(249, 115, 22, 0.5)',
     badge: '🎃',
     decorIcons: ['🎃', '🦇', '👻']
+  },
+  scene: 'halloween-moonlit',
+  cursor: {
+    preset: 'bat-pointer',
+    trail: 'ember-sparks',
+    trailColor: 'rgba(249, 115, 22, 0.8)',
+    trailSecondaryColor: 'rgba(168, 85, 247, 0.65)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'particles',
+    color: '#f97316',
+    secondaryColor: '#a855f7'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'sawtooth', startFreq: 130.81, endFreq: 261.63, duration: 0.16, volume: 0.11 },
+    guestbook: { kind: 'preset', presetName: 'halloweenTheremin' },
+    easterEgg: { kind: 'preset', presetName: 'halloweenTheremin' }
+  },
+  easterEgg: {
+    charm: '🦇',
+    hint: 'Disturb the midnight belfry',
+    messages: ['A flock of bats swooped out from the belfry! 🦇', 'Boo! Jack-o-lantern grin flickered brighter 🎃', 'Full harvest moon curse activated 🌕'],
+    burstIcons: ['🦇', '🎃', '👻', '🕯️'],
+    special: 'bat_flock'
   },
   defaultCardTitles: {
     bio: 'Crypt Keeper Bio',

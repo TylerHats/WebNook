@@ -749,6 +749,16 @@ const migrations: Migration[] = [
         }
       } catch (e) {}
     }
+  },
+  {
+    version: 17,
+    name: 'v3.7.0_media_overprovision_setting',
+    up: async () => {
+      await execute('INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)', [
+        'media_overprovision_pct',
+        '10'
+      ]);
+    }
   }
 ];
 

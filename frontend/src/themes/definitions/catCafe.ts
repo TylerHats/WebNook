@@ -15,8 +15,6 @@ export const catCafeTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'cat-cafe',
-  animationPreset: 'cat-cafe',
   cssClass: 'theme-cat-cafe',
   previewStyle: {
     fontFamily: "'Fredoka', sans-serif",
@@ -28,6 +26,37 @@ export const catCafeTheme: ThemeDefinition = {
     cardBg: '#fffbf7',
     badge: '🐾',
     decorIcons: ['🐾', '🐱', '☕']
+  },
+  scene: 'cat-cafe-cozy',
+  cursor: {
+    preset: 'cat-paw',
+    trail: 'botanical-motes',
+    trailColor: 'rgba(244, 114, 182, 0.55)',
+    trailSecondaryColor: 'rgba(251, 146, 60, 0.4)',
+    trailDensity: 'low'
+  },
+  clickBurst: {
+    style: 'paw-stamp',
+    color: '#f43f5e',
+    secondaryColor: '#fbcfe8',
+    icon: '🐾'
+  },
+  sound: {
+    click: { kind: 'preset', presetName: 'catClick' },
+    guestbook: { kind: 'preset', presetName: 'catPurr' },
+    easterEgg: { kind: 'preset', presetName: 'catTrill' },
+    clickRareEvent: {
+      chance: 0.25,
+      eventName: 'meow',
+      synth: { kind: 'preset', presetName: 'catMeow' }
+    }
+  },
+  easterEgg: {
+    charm: '🐈',
+    hint: 'Pspsps! Call the resident kitty',
+    messages: ['Prrr~ a calico strolled across the desk! 🐈', 'Catpuccino foam art poured just for you ☕', 'Slow blink of friendship received 🐾'],
+    burstIcons: ['🐾', '🐱', '🧶', '☕'],
+    special: 'cat_walk'
   },
   defaultCardTitles: {
     bio: 'Meow About Me',

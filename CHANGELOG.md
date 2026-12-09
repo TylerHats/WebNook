@@ -2,6 +2,24 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [3.7.0] - 2026-12-09
+
+### Theme Engine v2 & Visual Uniqueness
+- **Procedural Scenes, Perimeter Lights & Sunbeam Dust:** Reworked ambient effects into modular `<canvas>` (`ThemeAmbientCanvas.tsx`) and architectural SVG scenes (`ThemeAmbientScenes.tsx`), fixing `christmas` fairy lights into a multi-edge static glowing garland below the navbar (`christmas-fairy-lights`) and adding top-left volumetric sunbeams with beam-illuminated dust motes on `botanical-greenhouse` alongside aurora ribbons, Outrun grids, ocean waves, and celestial/bokeh scenes across all 34 themes.
+- **34 Bespoke SVG Cursors, Pointer Trails & Vector Click Bursts:** Added 34 CSP-safe SVG cursor presets (`cursors.ts`) and a fine-pointer `ThemeCursorTrail` overlay featuring 9 distinct trail modes — including stepped **Win9X** cursor ghosts (`win9x-ghosts`) — plus custom vector click bursts (`ThemeAnimationOverlay.tsx`).
+- **Declarative Web Audio Synth Engine & 34-Theme Easter Eggs:** Upgraded `themeSoundEngine.ts` to execute declarative per-theme synth recipes (`SoundSynthSpec`) and added an interactive bottom-right Easter Egg charm to **Win9X Classic** (`win9x-charm` + `win9x_cascade` + iconic Win9X triad jingle) while keeping Win9X card/window chrome untouched, bringing total interactive Easter Eggs to 34/34. Added `docs/Creating-Themes.md`.
+
+### Media Gallery Card, Video Support & Media Library Picker
+- **1–5 Mixed Photo & Video Galleries (`media_gallery`):** Added a customizable Media Gallery card supporting 1–5 mixed images (`PNG`, `JPG`, `WebP`, animated `GIF`) and videos (`MP4`, `WebM`, `MOV`) with count-based adaptive layouts (`single-*`, `duo-*`, `trio-*`, `quad-*`, `penta-*`), 7 theme-aware frame styles (including `polaroid`, `filmstrip`, `glass-glow`, `scrapbook-tape`, and theme-matched chrome), 7 CSS filters (`card` + per-item overrides), captions, reordering, and keyboard Lightbox navigation.
+- **Non-Mandatory Cropping & Original Retention:** Upgraded `ImageCropModal.tsx` with `allowAspectChoice` (`1:1 Square Recommended`, `4:3`, `16:9`, `4:5`, Original) and `Use Full Original (No Crop)`. Original images are stored as `media_orig` and preserved across Nook saves (`original_url`) so users can re-crop photos non-destructively at any time.
+- **Pick from Media Library & Video Poster Thumbnails:** Added **Pick from Library** inside the Media Gallery editor so members can reuse existing photos and videos cleanly with zero additional quota usage, and extended `processVideoUpload` (`mediaService.ts`) to transcode H.264/AAC `+faststart` MP4 clips and generate lightweight `.webp` first-frame poster thumbnails (`poster_url`) + `#t=0.001` playback previews across gallery cards and `/media`.
+
+### Storage Over-Provisioning & Documentation
+- **Configurable Over-Provisioning Buffer (`media_overprovision_pct`):** Added SQLite migration `v17`, `settingsCache` backing, and an Admin Dashboard setting (`0–100%`, default `10%`). Uploads entering the over-provisioning window succeed with warning toasts and red storage status indicators in `/media` and Nook Customizer, while uploads exceeding the hard cap (`quota × (1 + pct/100)`) are rejected with `413 QUOTA_EXCEEDED`.
+- **Reverse-Proxy & Guide Updates:** Documented Nginx `client_max_body_size 64m;` / `proxy_read_timeout 120s;` and Cloudflare upload limits in `docs/Installation-and-Upgrading.md`, Admin quota settings in `docs/Admin-Dashboard-and-Backups.md`, Media Gallery features in `docs/Themes-and-Customization.md`, and custom theme authoring in `docs/Creating-Themes.md`.
+
+---
+
 ## [3.6.0] - 2026-12-09
 
 ### New Themes (34 Total Across 5 Shelves)

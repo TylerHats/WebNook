@@ -15,8 +15,6 @@ export const coffeeTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-coffee',
   previewStyle: {
     fontFamily: "'Playfair Display', serif",
@@ -28,6 +26,31 @@ export const coffeeTheme: ThemeDefinition = {
     cardBg: '#2c221e',
     badge: '☕',
     decorIcons: ['☕', '🫘', '🥐']
+  },
+  scene: 'coffee-roastery',
+  cursor: {
+    preset: 'coffee-bean',
+    trail: 'botanical-motes',
+    trailColor: 'rgba(217, 119, 6, 0.55)',
+    trailSecondaryColor: 'rgba(253, 230, 138, 0.4)',
+    trailDensity: 'low'
+  },
+  clickBurst: {
+    style: 'ring',
+    color: '#d97706',
+    secondaryColor: '#fde68a'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'sine', startFreq: 620, endFreq: 310, duration: 0.05, volume: 0.14 },
+    guestbook: { kind: 'preset', presetName: 'coffeePourSteam' },
+    easterEgg: { kind: 'preset', presetName: 'coffeePourSteam' }
+  },
+  easterEgg: {
+    charm: '🥐',
+    hint: 'Pull a fresh espresso shot',
+    messages: ['Fresh double-shot espresso poured! ☕', 'Warm flaky croissant served straight from the oven 🥐', 'Acoustic cafe playlist queued 🎶'],
+    burstIcons: ['☕', '🥐', '🫘', '✨'],
+    special: 'steam_burst'
   },
   defaultCardTitles: {
     bio: 'Barista Notes',

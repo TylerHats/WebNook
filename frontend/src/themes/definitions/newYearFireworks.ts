@@ -15,8 +15,6 @@ export const newYearFireworksTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-new-year-fireworks',
   previewStyle: {
     fontFamily: "'Space Grotesk', sans-serif",
@@ -29,6 +27,32 @@ export const newYearFireworksTheme: ThemeDefinition = {
     accentGlow: '0 0 18px rgba(250, 204, 21, 0.45)',
     badge: '🎆',
     decorIcons: ['🎆', '🥂', '🎇']
+  },
+  scene: 'fireworks-sky',
+  cursor: {
+    preset: 'sparkler-tip',
+    trail: 'neon-ribbon',
+    trailColor: 'rgba(250, 204, 21, 0.82)',
+    trailSecondaryColor: 'rgba(236, 72, 153, 0.65)',
+    trailDensity: 'high'
+  },
+  clickBurst: {
+    style: 'particles',
+    color: '#facc15',
+    secondaryColor: '#ec4899'
+  },
+  sound: {
+    click: { kind: 'preset', presetName: 'fireworkPop' },
+    guestbook: { kind: 'preset', presetName: 'fireworkBurst' },
+    easterEgg: { kind: 'preset', presetName: 'fireworkBurst' },
+    ambientEvent: 'firework_burst'
+  },
+  easterEgg: {
+    charm: '🥂',
+    hint: 'Launch grand midnight finale!',
+    messages: ['3... 2... 1... GRAND FINALE LAUNCHED! 🎆', 'Champagne toast to a brilliant year ahead! 🥂', 'Golden sparkler sky lit end-to-end 🎇'],
+    burstIcons: ['🎆', '🥂', '🎇', '✨'],
+    special: 'firework_finale'
   },
   defaultCardTitles: {
     bio: 'New Year Resolutions',

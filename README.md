@@ -14,7 +14,7 @@
 
 **WebNook** brings back personal expression, cozy vibes, and complete data ownership to social networking. Designed specifically for friend groups and self-hosters, WebNook lets every member craft their own personal space (**"Nook"**) at `your-domain.com/nook/username`.
 
-Featuring **34 handcrafted themes** (11 brand-new themes + 22 visually/sonically upgraded themes alongside the preserved **Win9X Classic**), **33 discoverable hidden interactive Easter Eggs**, full **5-channel palette + Style & Pop overrides**, toggleable **Web Audio API theme sound effects** & **ambient micro-animations**, an **AST-sandboxed Custom CSS engine**, a **Dual-Anchor Visual Sticker Studio**, **Friend Bulletins & Home Activity Feed**, a **Personal Media Library with storage quotas**, **lossy quality-82 WebP & MP3 FFmpeg transcoding**, **real-time SSE messaging**, **Invite-Only Registration Codes**, hardware **Passkey / TOTP 2FA** & **HttpOnly session revocation**, and dynamic **Terms & Conditions and Privacy Policy** acceptance gates.
+Featuring **34 handcrafted themes** powered by declarative **Theme Engine v2** (bespoke procedural `<canvas>` & perimeter SVG scenes, 34 custom SVG cursors & pointer trails including Win9X cursor ghosts, vector click bursts, declarative Web Audio synth cues, and bottom-right interactive **Easter Egg charms** on every theme including **Win9X Classic**), full **5-channel palette + Style & Pop overrides**, a **Media Gallery Card** (1–5 mixed photos/videos with non-mandatory cropping retaining originals, **Pick from Media Library**, 7 theme frames & filters, H.264/AAC MP4 + WebP posters), an **AST-sandboxed Custom CSS engine**, a **Dual-Anchor Visual Sticker Studio**, **Friend Bulletins & Home Activity Feed**, a **Personal Media Library with configurable storage over-provisioning**, **real-time SSE messaging**, **Invite-Only Registration Codes**, hardware **Passkey / TOTP 2FA** & **HttpOnly session revocation**, and dynamic **Terms & Conditions and Privacy Policy** acceptance gates.
 
 ---
 
@@ -24,15 +24,16 @@ Featuring **34 handcrafted themes** (11 brand-new themes + 22 visually/sonically
 | :--- | :--- |
 | **🎨 34 Themes, Style Overrides & AST CSS Sandbox** | 34 themes across 5 shelves, 5-channel custom color pickers, Style & Pop overrides, plus `css-tree` AST-scoped `.nook-user-scope` custom CSS supporting safe CSS variables with a live **Validate CSS** checker. |
 | **🖼️ Dual-Anchor Visual Sticker Studio** | Lazy-loaded interactive drag/scale/rotate studio with card-pinned and free-canvas modes, Desktop/Tablet/Mobile previews, Undo/Redo, custom uploads, and responsive pixel stability. |
-| **🔊 Theme Sound FX, Overlays & Easter Eggs** | Custom synthesized Web Audio API sound effects (click, Guestbook sign, and celebration cues across paper clicks, CRT beeps, kalimba plucks, underwater bloops, guzheng plucks, cat purrs, chimes) plus non-blocking ambient overlays and **33 discoverable corner Easter Egg charms** across all non-Win9X themes (preserving **Win9X Classic** intact) with `prefers-reduced-motion` support. |
-| **🎵 Audio & Media Library with Quotas** | Built-in `ffmpeg` quality-82 WebP image optimization and MP3 audio transcoding with HTTP byte-range streaming, per-user storage quotas (`/media`), in-use reference tracking, and admin orphan cleanup. |
+| **🔊 Cursors, Scenes, Sound FX & Easter Eggs** | Procedural `<canvas>` + perimeter SVG scenes (glowing perimeter fairy lights, volumetric Greenhouse sunbeams with lit dust motes, Outrun laser grids, ocean waves), 34 bespoke SVG cursors & trails (including Win9X cursor ghosts), declarative Web Audio synth cues, and bottom-right **Easter Egg charms on all 34 themes** with `prefers-reduced-motion` support. |
+| **📸 Media Gallery Cards (Photos & Videos)** | 1–5 mixed photo/video gallery cards with count-based adaptive layouts, non-mandatory square crop retaining originals for re-cropping, **Pick from Media Library** reuse, 7 theme-aware frame styles & filters, keyboard lightbox, and H.264/AAC MP4 + WebP poster generation. |
+| **🎵 Audio & Media Library with Over-Provisioning** | Built-in `ffmpeg` quality-82 WebP image optimization, MP4 video + poster transcoding, and MP3 audio transcoding with HTTP byte-range streaming, per-user storage quotas (`/media`), admin-configurable **Storage Over-Provisioning Allowance (%)** with red over-quota warnings, in-use tracking, and admin orphan cleanup. |
 | **💬 Real-Time Messaging (SSE) & Bug Reports** | Real-time SSE-pushed (`/api/events`) DMs and group chats with cursor pagination (`before_id`/`after_id`), cropped icons, markdown, reactions, threaded replies, and strictly isolated Bug Reports threads. |
 | **📢 Friend Bulletins & Home Activity Feed** | Optional retro-style expiring Friend Bulletins (`/bulletins`) and a unified Home Activity Feed surfacing status updates, Nook edits, and circle announcements. |
 | **🎬 Movies, Books & Steam Showcases** | Search films & series (TMDB), look up books (Open Library) or import StoryGraph `.csv` libraries, and display live Steam game showcases with exclusion filters. |
 | **🤝 Social Mechanics & Invite-Only Mode** | Asymmetric per-user Top Friends grids (`⭐ Favorited You`), friend requests with outgoing cancellation, themed Guestbooks, and optional admin-managed Invite Codes (single-use or unlimited). |
 | **📜 Dynamic Legal Policies & Gate** | Per-instance dynamically generated Terms & Conditions (`/terms`) and Privacy Policy (`/privacy`) enforced on registration and policy version bumps. |
 | **🔒 Hardened Auth, Sessions & Security** | `HttpOnly` cookie sessions with server-side `jti`/`token_version` revocation, Origin/Referer CSRF checks, global App CSP, Passkeys & dual-factor TOTP disable, fail-closed indexed `/uploads/*` ACLs, magic-byte validation, SSRF guards, and non-root container execution. |
-| **📦 Atomic Backups & Safe Upgrades** | Scheduled `.tar.gz` archives with strict `tar.Parser` slip/symlink checks, atomic live DB restore with SSE disconnect recovery, and zero-downtime SQLite schema migrations (`schema_migrations` up to v16). |
+| **📦 Atomic Backups & Safe Upgrades** | Scheduled `.tar.gz` archives with strict `tar.Parser` slip/symlink checks, atomic live DB restore with SSE disconnect recovery, and zero-downtime SQLite schema migrations (`schema_migrations` up to v17). |
 
 ---
 
@@ -91,7 +92,7 @@ docker compose up -d
 ```
 
 > [!NOTE]
-> Upgrading automatically runs SQLite migrations (`schema_migrations` up to v16), preserving all existing users, Nooks, stickers, and settings.
+> Upgrading automatically runs SQLite migrations (`schema_migrations` up to v17), preserving all existing users, Nooks, stickers, and settings.
 > If upgrading from an older **v3.4.0 or earlier** root container, WebNook v3.5.0+ runs as the unprivileged `node` user (`uid 1000` / `gid 1000`). Run a one-time ownership fix if your persistent volumes contain `root`-owned files:
 > ```bash
 > docker compose run --rm --user root webnook chown -R 1000:1000 /app/backend/data /app/backend/uploads
@@ -121,7 +122,8 @@ Access WebNook at `http://localhost:4000` to complete the initial OOBE Setup Wiz
 Detailed guides are available in the [`docs/`](docs/) directory (and mirrored to the GitHub Wiki):
 
 - [Installation & Upgrading](docs/Installation-and-Upgrading.md) — Docker Compose, bare-metal setup, SSL, and safe version upgrades
-- [Themes & Customization](docs/Themes-and-Customization.md) — 34 themes, 5-channel palettes, Style & Pop overrides, interactive Easter Eggs, and custom CSS
+- [Themes & Customization](docs/Themes-and-Customization.md) — 34 themes, cursors/trails, 5-channel palettes, Style & Pop overrides, Easter Eggs, and custom CSS
+- [Creating Custom Themes](docs/Creating-Themes.md) — Declarative Theme Engine v2 authoring guide (scenes, SVG cursors, Web Audio recipes & CSS)
 - [Visual Sticker Studio](docs/Visual-Sticker-Studio.md) — Dual-anchor pinning (`card` vs `container`), viewport testing, and shortcuts
 - [Legal Policies & Compliance](docs/Legal-Policies-and-Compliance.md) — Dynamic Terms & Privacy configuration, addenda, and policy versioning
 - [Security & Authentication](docs/Security-and-Authentication.md) — Passkeys, TOTP 2FA, Password Resets, SMTP setup, and sanitization protections
@@ -133,6 +135,9 @@ Detailed guides are available in the [`docs/`](docs/) directory (and mirrored to
 
 ### Reverse Proxy SSL Termination (Nginx, Caddy, Cloudflare)
 WebNook sets `trust proxy = 1` and reads `X-Forwarded-Proto` and `X-Forwarded-Host` automatically for WebAuthn Passkey origins and email links. You can also explicitly configure **Public Site URL** under **Admin → Config** so password reset emails and legal policy links always point to your canonical external domain.
+
+> [!TIP]
+> **50 MB Audio/Video Upload Support:** When deploying behind Nginx or another reverse proxy, set `client_max_body_size 64m;` and `proxy_read_timeout 120s;` so large video/audio uploads and FFmpeg transcoding never hit proxy `413` or timeout errors. See [Installation & Upgrading](docs/Installation-and-Upgrading.md#reverse-proxy-upload-limits-nginx--cloudflare) for a complete config snippet.
 
 ### Bare Host Let's Encrypt SSL
 For bare installations needing automated Let's Encrypt SSL certificates:
@@ -146,7 +151,7 @@ sudo ./setup-ssl.sh
 ## 🛠️ Tech Stack & Architecture
 
 - **Backend**: Node.js, TypeScript, Express.js, Server-Sent Events (`/api/events`), `ffmpeg`, `css-tree`, `sanitize-html`, `tar`.
-- **Database**: SQLite (WAL mode) with automated schema tracking (`schema_migrations` up to v16) and indexed `uploads` ownership registry.
+- **Database**: SQLite (WAL mode) with automated schema tracking (`schema_migrations` up to v17) and indexed `uploads` ownership registry.
 - **Frontend**: React 18, TypeScript, Vite (code-split lazy chunks + deferred DOMPurify), CSS Custom Property Theme Engine.
 - **Authentication**: `HttpOnly` cookie sessions (`user_sessions` + `token_version` revocation), `bcryptjs`, JSON Web Tokens, `otplib` (TOTP 2FA), `@simplewebauthn` (Passkeys / FIDO2).
 - **Containerization**: Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:20-alpine` Docker image (`uid 1000`) with built-in healthchecks and persistent data/upload volumes.

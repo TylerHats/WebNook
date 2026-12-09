@@ -4,7 +4,7 @@ export const win9xTheme: ThemeDefinition = {
   id: 'win9x',
   name: 'Win9X Classic',
   category: 'retro',
-  description: 'Classic 90s teal desktop with animated file transfers, bevels & click sounds',
+  description: 'Classic 90s teal desktop with animated file transfers, bevels, cursor trails & retro chimes',
   badge: '💻',
   palette: {
     bg: '#008080',
@@ -15,8 +15,6 @@ export const win9xTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'win9x',
-  animationPreset: 'win9x',
   cssClass: 'theme-win9x',
   previewStyle: {
     fontFamily: "'MS Sans Serif', Tahoma, sans-serif",
@@ -28,6 +26,36 @@ export const win9xTheme: ThemeDefinition = {
     cardBg: '#c0c0c0',
     badge: '💻',
     decorIcons: ['💻', '🗑️']
+  },
+  scene: 'win9x-desktop',
+  cursor: {
+    preset: 'win9x-arrow',
+    trail: 'win9x-ghosts',
+    trailColor: '#ffffff',
+    trailSecondaryColor: '#000000',
+    trailDensity: 'high'
+  },
+  clickBurst: {
+    style: 'win9x-spark',
+    color: '#000080',
+    secondaryColor: '#ffffff'
+  },
+  sound: {
+    click: { kind: 'preset', presetName: 'win9xClick' },
+    guestbook: { kind: 'preset', presetName: 'win9xGuestbook' },
+    easterEgg: { kind: 'preset', presetName: 'win9xTada' }
+  },
+  easterEgg: {
+    buttonStyle: 'win9x',
+    charm: '💾',
+    hint: 'Run C:\\WINDOWS\\TADA.EXE',
+    messages: [
+      'C:\\TADA.WAV played successfully! 🎺',
+      '640K ought to be enough for anybody 💾',
+      'Dial-up connected @ 56.6 kbps! ☎️'
+    ],
+    burstIcons: ['💾', '💿', '🪟', '☎️', '🕹️'],
+    special: 'win9x_cascade'
   },
   defaultCardTitles: {
     bio: '[BIO.TXT]',

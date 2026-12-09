@@ -15,8 +15,6 @@ export const cottageBakeryTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-cottage-bakery',
   previewStyle: {
     fontFamily: "'Fredoka', 'Outfit', sans-serif",
@@ -29,6 +27,31 @@ export const cottageBakeryTheme: ThemeDefinition = {
     accentGlow: '0 8px 20px rgba(244, 63, 94, 0.16)',
     badge: '🍓',
     decorIcons: ['🍓', '🧁', '🥐']
+  },
+  scene: 'bakery-patisserie',
+  cursor: {
+    preset: 'strawberry-pip',
+    trail: 'botanical-motes',
+    trailColor: 'rgba(251, 113, 133, 0.6)',
+    trailSecondaryColor: 'rgba(253, 230, 138, 0.65)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'hearts',
+    color: '#fb7185',
+    secondaryColor: '#fde68a'
+  },
+  sound: {
+    click: { kind: 'sequence', waveform: 'sine', notes: [1396.91, 2093], duration: 0.22, spacing: 0.015, volume: 0.09 },
+    guestbook: { kind: 'sequence', waveform: 'sine', notes: [587.33, 739.99, 880], duration: 0.16, spacing: 0.04, volume: 0.1 },
+    easterEgg: { kind: 'sequence', waveform: 'sine', notes: [587.33, 739.99, 880, 1174.66], duration: 0.18, spacing: 0.04, volume: 0.1 }
+  },
+  easterEgg: {
+    charm: '🧁',
+    hint: 'Ring the patisserie counter bell',
+    messages: ['Ding! Fresh strawberry shortcake just came out! 🍓', 'Warm croissants pulled straight from the oven 🥐', 'Extra powdered sugar dusted on top ✨'],
+    burstIcons: ['🍓', '🧁', '🥐', '🫖'],
+    special: 'sugar_flurry'
   },
   defaultCardTitles: {
     bio: "Baker's Recipe Card",

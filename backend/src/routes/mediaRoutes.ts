@@ -6,9 +6,10 @@ import multer from 'multer';
 import { query, queryOne, uploadsDir } from '../db/connection';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { getCachedSettingsSync } from '../services/settingsCache';
-import { InvalidMediaError, processAudioUpload, processImageUpload } from '../services/mediaService';
+import { InvalidMediaError, processAudioUpload, processImageUpload, processVideoUpload } from '../services/mediaService';
 import {
   assertFinalSizeWithinQuota,
+  buildUploadQuotaMeta,
   computeReferencedFilenames,
   deleteUploadRecordAndFile,
   getUserQuotaStatus,
@@ -53,6 +54,14 @@ const AUDIO_MIME_MAP: Record<string, string> = {
   'audio/webm': '.webm'
 };
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.webm']);
+const VIDEO_MIME_MAP: Record<string, string> = {
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/x-m4v': '.m4v',
+  'video/webm': '.webm',
+  'video/ogg': '.ogv'
+};
+const VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.ogv']);
 
 const libraryStorage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -63,7 +72,11 @@ const libraryStorage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const rawExt = (path.extname(file.originalname) || '').toLowerCase();
-    const safeExt = IMAGE_MIME_MAP[file.mimetype] || AUDIO_MIME_MAP[file.mimetype] || (AUDIO_EXTS.has(rawExt) ? rawExt : '.bin');
+    const safeExt =
+      IMAGE_MIME_MAP[file.mimetype] ||
+      VIDEO_MIME_MAP[file.mimetype] ||
+      AUDIO_MIME_MAP[file.mimetype] ||
+      (VIDEO_EXTS.has(rawExt) ? rawExt : AUDIO_EXTS.has(rawExt) ? rawExt : '.bin');
     cb(null, `lib-${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt}`);
   }
 });
@@ -73,10 +86,16 @@ const uploadLibraryMedia = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
-    if (IMAGE_MIME_MAP[file.mimetype] || AUDIO_MIME_MAP[file.mimetype] || AUDIO_EXTS.has(ext)) {
+    if (
+      IMAGE_MIME_MAP[file.mimetype] ||
+      VIDEO_MIME_MAP[file.mimetype] ||
+      AUDIO_MIME_MAP[file.mimetype] ||
+      VIDEO_EXTS.has(ext) ||
+      AUDIO_EXTS.has(ext)
+    ) {
       cb(null, true);
     } else {
-      cb(new Error('Only PNG, JPG, WebP, GIF images or MP3, WAV, OGG, M4A, AAC, FLAC, WebM audio files are allowed'));
+      cb(new Error('Only PNG, JPG, WebP, GIF images, MP4/WebM/MOV videos, or MP3/WAV/OGG/M4A/AAC/FLAC audio files are allowed'));
     }
   }
 });
@@ -86,6 +105,12 @@ function safeUnlink(filePath?: string) {
   try {
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
   } catch {}
+}
+
+function findCompanionPosterFilename(videoFilename: string): string | null {
+  const m = path.basename(videoFilename).match(/^(.+)_(\d+_[a-f0-9]+)\.[a-z0-9]+$/i);
+  if (!m) return null;
+  return `${m[1]}_poster_${m[2]}.webp`;
 }
 
 // List personal media files + quota status
@@ -98,12 +123,21 @@ router.get('/', async (req: AuthenticatedRequest, res: Response) => {
     );
     const referenced = await computeReferencedFilenames(userId);
     const quota = await getUserQuotaStatus(userId);
+    const posterSet = new Set<string>(
+      rows.filter(r => r.kind === 'media_poster').map(r => r.filename)
+    );
 
-    const files = rows.map(r => ({
-      ...r,
-      url: `/uploads/${r.filename}`,
-      in_use: referenced.has(r.filename)
-    }));
+    const files = rows.map(r => {
+      const candidatePoster = r.mime_type?.startsWith('video/')
+        ? findCompanionPosterFilename(r.filename)
+        : null;
+      return {
+        ...r,
+        url: `/uploads/${r.filename}`,
+        ...(candidatePoster && posterSet.has(candidatePoster) ? { poster_url: `/uploads/${candidatePoster}` } : {}),
+        in_use: referenced.has(r.filename)
+      };
+    });
 
     return res.json({ files, quota });
   } catch (err) {
@@ -112,10 +146,10 @@ router.get('/', async (req: AuthenticatedRequest, res: Response) => {
   }
 });
 
-// Upload image or audio directly into Personal Media Library
+// Upload image, video, or audio directly into Personal Media Library
 router.post('/upload', uploadLibraryMedia.single('file'), async (req: AuthenticatedRequest, res: Response) => {
   let releaseReservation: (() => void) | null = null;
-  let createdOutputPath: string | null = null;
+  const createdFiles: string[] = [];
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No media file uploaded' });
@@ -124,16 +158,29 @@ router.post('/upload', uploadLibraryMedia.single('file'), async (req: Authentica
     releaseReservation = await reserveQuotaBytes(req.user!.id, req.file.size);
 
     const ext = path.extname(req.file.originalname || '').toLowerCase();
-    const isAudio = Boolean(AUDIO_MIME_MAP[req.file.mimetype]) || (!IMAGE_MIME_MAP[req.file.mimetype] && AUDIO_EXTS.has(ext));
+    const isVideo =
+      Boolean(VIDEO_MIME_MAP[req.file.mimetype]) ||
+      (!IMAGE_MIME_MAP[req.file.mimetype] && !req.file.mimetype?.startsWith('audio/') && VIDEO_EXTS.has(ext));
+    const isAudio =
+      !isVideo &&
+      (Boolean(AUDIO_MIME_MAP[req.file.mimetype]) || (!IMAGE_MIME_MAP[req.file.mimetype] && AUDIO_EXTS.has(ext)));
 
-    const processed = isAudio
-      ? await processAudioUpload(req.file.path, uploadsDir, 'media_audio')
-      : await processImageUpload(req.file.path, uploadsDir, 'media');
-    createdOutputPath = path.join(uploadsDir, processed.filename);
+    const processed = isVideo
+      ? await processVideoUpload(req.file.path, uploadsDir, 'media_video')
+      : isAudio
+        ? await processAudioUpload(req.file.path, uploadsDir, 'media_audio')
+        : await processImageUpload(req.file.path, uploadsDir, 'media');
+    createdFiles.push(path.join(uploadsDir, processed.filename));
+    if (processed.posterFilename) {
+      createdFiles.push(path.join(uploadsDir, processed.posterFilename));
+    }
 
     releaseReservation();
     releaseReservation = null;
-    await assertFinalSizeWithinQuota(req.user!.id, processed.sizeBytes);
+    await assertFinalSizeWithinQuota(
+      req.user!.id,
+      processed.sizeBytes + (processed.posterSizeBytes || 0)
+    );
 
     const kind = isAudio ? 'music' : 'media';
     await registerUpload({
@@ -144,25 +191,40 @@ router.post('/upload', uploadLibraryMedia.single('file'), async (req: Authentica
       sizeBytes: processed.sizeBytes,
       originalName: req.file.originalname
     });
-    createdOutputPath = null;
+
+    let posterUrl: string | undefined;
+    if (processed.posterFilename) {
+      posterUrl = `/uploads/${processed.posterFilename}`;
+      await registerUpload({
+        filename: processed.posterFilename,
+        userId: req.user!.id,
+        kind: 'media_poster',
+        mimeType: processed.posterMimeType || 'image/webp',
+        sizeBytes: processed.posterSizeBytes || 0,
+        originalName: `${req.file.originalname}.poster.webp`
+      });
+    }
+    createdFiles.length = 0;
 
     const uploadRow = await queryOne<any>('SELECT * FROM uploads WHERE filename = ?', [processed.filename]);
-    const quota = await getUserQuotaStatus(req.user!.id);
+    const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
 
     return res.json({
       message: 'Media uploaded to your Personal Library!',
       file: {
         ...uploadRow,
         url: `/uploads/${processed.filename}`,
+        ...(posterUrl ? { poster_url: posterUrl } : {}),
         in_use: false
       },
-      quota
+      ...quotaMeta
     });
   } catch (err: any) {
     safeUnlink(req.file?.path);
-    safeUnlink(createdOutputPath || undefined);
+    createdFiles.forEach((f) => safeUnlink(f));
     if (err instanceof QuotaExceededError) {
-      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED' });
+      const quota = await getUserQuotaStatus(req.user!.id).catch(() => undefined);
+      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED', quota });
     }
     if (err instanceof InvalidMediaError) {
       return res.status(400).json({ error: err.message });
@@ -232,6 +294,20 @@ router.delete('/:id', async (req: AuthenticatedRequest, res: Response) => {
     }
 
     await deleteUploadRecordAndFile(row);
+
+    if (row.mime_type?.startsWith('video/')) {
+      const companionPoster = findCompanionPosterFilename(row.filename);
+      if (companionPoster && !referenced.has(companionPoster)) {
+        const posterRow = await queryOne<any>(
+          `SELECT id, filename FROM uploads WHERE filename = ? AND user_id = ? AND kind = 'media_poster'`,
+          [companionPoster, row.user_id]
+        );
+        if (posterRow) {
+          await deleteUploadRecordAndFile(posterRow);
+        }
+      }
+    }
+
     const quota = await getUserQuotaStatus(row.user_id);
     return res.json({ message: 'Media file deleted', quota });
   } catch {

@@ -15,8 +15,6 @@ export const summerTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-summer',
   previewStyle: {
     fontFamily: 'Inter, sans-serif',
@@ -29,5 +27,30 @@ export const summerTheme: ThemeDefinition = {
     accentGlow: '0 0 16px rgba(56, 189, 248, 0.4)',
     badge: '☀️',
     decorIcons: ['☀️', '🌊', '🏝️']
+  },
+  scene: 'summer-tide',
+  cursor: {
+    preset: 'sun-shell',
+    trail: 'water-ripples',
+    trailColor: 'rgba(56, 189, 248, 0.72)',
+    trailSecondaryColor: 'rgba(250, 204, 21, 0.55)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'bubbles',
+    color: '#38bdf8',
+    secondaryColor: '#fde047'
+  },
+  sound: {
+    click: { kind: 'preset', presetName: 'summerOceanWave' },
+    guestbook: { kind: 'sequence', waveform: 'triangle', notes: [261.63, 329.63, 392, 523.25], duration: 0.24, spacing: 0.035, volume: 0.09 },
+    easterEgg: { kind: 'sequence', waveform: 'triangle', notes: [261.63, 329.63, 392, 523.25], duration: 0.24, spacing: 0.035, volume: 0.09 }
+  },
+  easterEgg: {
+    charm: '🏖️',
+    hint: 'Catch a sunny lagoon wave',
+    messages: ['Lagoon breeze! Tropical surf rolled ashore 🌊', 'Golden sunset beach party started 🏝️', 'Ukulele chord strumming by the boardwalk 🌺'],
+    burstIcons: ['☀️', '🌊', '🏝️', '🌺'],
+    special: 'fish_swim'
   }
 };

@@ -15,8 +15,6 @@ export const vaporMallTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-vapor-mall',
   previewStyle: {
     fontFamily: "'Space Grotesk', sans-serif",
@@ -29,6 +27,31 @@ export const vaporMallTheme: ThemeDefinition = {
     accentGlow: '0 0 16px rgba(72, 229, 194, 0.45)',
     badge: '📼',
     decorIcons: ['📼', '🌴', '💿']
+  },
+  scene: 'vhs-mallwave',
+  cursor: {
+    preset: 'vhs-arrow',
+    trail: 'neon-ribbon',
+    trailColor: 'rgba(72, 229, 194, 0.72)',
+    trailSecondaryColor: 'rgba(255, 117, 151, 0.55)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'glitch-slice',
+    color: '#48e5c2',
+    secondaryColor: '#ff7597'
+  },
+  sound: {
+    click: { kind: 'preset', presetName: 'vhsTapeClick' },
+    guestbook: { kind: 'preset', presetName: 'vhsWarpChord' },
+    easterEgg: { kind: 'preset', presetName: 'vhsWarpChord' }
+  },
+  easterEgg: {
+    charm: '📼',
+    hint: 'Rewind cassette tape',
+    messages: ['⏪ Rewound to 1994 Food Court Atrium', 'PALM_FOUNTAIN_94.VHS loaded 🌴', 'Tracking stabilized on Channel 3 📼'],
+    burstIcons: ['📼', '🌴', '💿', '✨'],
+    special: 'vhs_rewind'
   },
   defaultCardTitles: {
     bio: 'Broadcast Profile [SP]',

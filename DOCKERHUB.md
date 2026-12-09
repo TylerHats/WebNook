@@ -10,13 +10,13 @@ WebNook brings back personal expression, cozy vibes, and complete privacy to soc
 
 ---
 
-## ✨ What's Included in v3.6.0
+## ✨ What's Included in v3.7.0
 
-- 🎨 **34 Handcrafted Themes, Interactive Easter Eggs & AST CSS Sandbox**: 11 brand-new themes plus 22 visually and sonically upgraded non-Win9X themes (with **Win9X Classic** preserved intact), dedicated click/guestbook/celebration Web Audio FX, ambient overlays, **33 discoverable hidden corner Easter Egg charms**, 5 custom color pickers, corner shapes, glass blur, glow, patterns, typography, plus `css-tree` AST-scoped `.nook-user-scope` custom CSS and live validation.
-- 🖼️ **Dual-Anchor Visual Sticker Studio**: Lazy-loaded interactive drag/scale/rotate studio with card-pinned and free-canvas modes, Desktop/Tablet/Mobile preview switching, Undo/Redo, and responsive scaling across viewports.
-- 🎵 **Optimized Media & Personal Media Library (`ffmpeg` Included)**: Quality-82 WebP image optimization, stereo MP3 audio transcoding with HTTP byte-range streaming, a dedicated `/media` library with per-user MB quotas, in-use tracking across Nooks/CSS/widgets, and admin orphan cleanup.
-- 📢 **Friend Bulletins, Home Activity Feed & Invite-Only Mode**: Enable retro-style expiring Friend Bulletins, a unified Home Activity Feed, and single-use or unlimited (`max_uses = 0`) invite codes for private friend circles.
-- 💬 **Real-Time Messaging (SSE) & Isolated Bug Reports**: Server-Sent Events (`/api/events`) with cursor pagination (`before_id`/`after_id`), cropped icons, markdown, emoji reactions, threaded replies, and isolated private bug reports.
+- 🎨 **Theme Engine v2 (34 Themes, Cursors, Trails & Procedural Scenes)**: Dedicated `<canvas>` & perimeter SVG scenes (multi-edge glowing Christmas fairy lights, volumetric Greenhouse sunbeams illuminating passing dust motes, Outrun laser grid, ocean waves, aurora ribbons), 34 bespoke SVG cursors & pointer trails (including stepped **Win9X** cursor ghosts), declarative Web Audio synth cues, vector click bursts, and bottom-right interactive **Easter Egg charms on all 34 themes (including Win9X)**.
+- 📸 **Media Gallery Cards & Video Support**: Showcase 1–5 mixed photos (`PNG`, `JPG`, `WebP`, animated `GIF`) and videos (`MP4`, `WebM`, `MOV`) with count-based adaptive layouts, non-mandatory square crop (retaining full originals for re-cropping), **Pick from Media Library** zero-quota reuse, 7 theme-styled frames & CSS filters, keyboard lightbox, and automatic H.264/AAC MP4 + `.webp` first-frame poster generation via `ffmpeg`.
+- 📦 **Personal Media Library & Storage Over-Provisioning**: Quality-82 WebP image optimization, MP4 video & WebP poster transcoding, 44.1 kHz MP3 audio streaming, per-user MB quotas (`/media`), admin-configurable **Storage Over-Provisioning Allowance (%)** (`media_overprovision_pct`, default `10%`) with red over-quota alerts & hard-cap blocking, in-use tracking, and admin orphan cleanup.
+- 🖼️ **Dual-Anchor Visual Sticker Studio & AST CSS Sandbox**: Lazy-loaded interactive drag/scale/rotate studio (`card` vs `container` pinning) and `css-tree` AST-scoped `.nook-user-scope` custom CSS with live **Validate CSS** checking.
+- 💬 **Real-Time Messaging (SSE), Bulletins & Invites**: Server-Sent Events (`/api/events`) with cursor pagination (`before_id`/`after_id`), cropped icons, markdown, reactions, threaded replies, isolated private Bug Reports, Friend Bulletins, Home Activity Feed, and single-use or unlimited (`max_uses = 0`) invite codes.
 - 🔐 **Hardened Auth, Sessions & Non-Root Multi-Arch Images**: `HttpOnly` cookie sessions with active device management and instant SSE disconnect on revocation, Origin/Referer CSRF enforcement, global App CSP, Passkeys & dual-factor TOTP disable, fail-closed `/uploads/*` ACLs, atomic live DB restore, and non-root (`uid 1000`) multi-arch images (`linux/amd64` + `linux/arm64`).
 
 ---

@@ -4,7 +4,7 @@ export const christmasTheme: ThemeDefinition = {
   id: 'christmas',
   name: 'Cozy Christmas Eve',
   category: 'seasonal',
-  description: 'Festive pine green & holly red with snowy frosted panels & sleigh bell sounds',
+  description: 'Festive pine green & holly red with perimeter glowing fairy lights & sleigh bell sounds',
   badge: '🎄',
   palette: {
     bg: '#064e3b',
@@ -15,8 +15,6 @@ export const christmasTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-christmas',
   previewStyle: {
     fontFamily: "'Playfair Display', serif",
@@ -29,6 +27,31 @@ export const christmasTheme: ThemeDefinition = {
     accentGlow: '0 0 16px rgba(220, 38, 38, 0.4)',
     badge: '🎄',
     decorIcons: ['🎄', '❄️', '🎁']
+  },
+  scene: 'christmas-fairy-lights',
+  cursor: {
+    preset: 'holly-star',
+    trail: 'ember-sparks',
+    trailColor: 'rgba(250, 204, 21, 0.85)',
+    trailSecondaryColor: 'rgba(220, 38, 38, 0.7)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'star-burst',
+    color: '#fde047',
+    secondaryColor: '#dc2626'
+  },
+  sound: {
+    click: { kind: 'sequence', waveform: 'sine', notes: [1046.5, 1318.5, 1567.98, 2093.0], duration: 0.24, spacing: 0.05, volume: 0.1 },
+    guestbook: { kind: 'sequence', waveform: 'triangle', notes: [659.25, 659.25, 659.25, 783.99, 523.25], duration: 0.18, spacing: 0.065, volume: 0.09 },
+    easterEgg: { kind: 'sequence', waveform: 'triangle', notes: [659.25, 659.25, 659.25, 783.99, 523.25], duration: 0.18, spacing: 0.065, volume: 0.09 }
+  },
+  easterEgg: {
+    charm: '🎅',
+    hint: 'Jingle the sleigh bells',
+    messages: ['Jingle bells! Santa spotted above the pine roof 🛷', 'Warm cookies & cocoa left out by the tree 🍪', 'Snowfall outside while the fireplace crackles 🔥'],
+    burstIcons: ['❄️', '🎄', '🎁', '🔔'],
+    special: 'snow_flurry'
   },
   defaultCardTitles: {
     bio: 'Holiday Greetings',

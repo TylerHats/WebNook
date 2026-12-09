@@ -8,6 +8,7 @@ import { MoviesWidget } from '../components/widgets/MoviesWidget';
 import { BooksWidget } from '../components/widgets/BooksWidget';
 import { SteamWidget } from '../components/widgets/SteamWidget';
 import { HobbiesWidget } from '../components/widgets/HobbiesWidget';
+import { MediaGalleryWidget } from '../components/widgets/MediaGalleryWidget';
 import { GuestbookWidget } from '../components/nook/GuestbookWidget';
 import { StickerCanvas } from '../components/nook/StickerCanvas';
 import { ThemeAnimationOverlay } from '../components/nook/ThemeAnimationOverlay';
@@ -617,6 +618,19 @@ export const NookViewPage: React.FC = () => {
                     )}
                     <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(c.content_html || '') }} />
                   </div>
+                );
+
+              case 'media_gallery':
+                return (
+                  <MediaGalleryWidget
+                    key={c.id}
+                    title={c.title || 'Media Gallery'}
+                    icon={c.icon}
+                    items={c.media_items || []}
+                    layout={c.gallery_layout}
+                    frameStyle={c.frame_style}
+                    filterPreset={c.filter_preset}
+                  />
                 );
 
               default:

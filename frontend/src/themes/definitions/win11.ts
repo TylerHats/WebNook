@@ -15,8 +15,6 @@ export const win11Theme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-win11',
   previewStyle: {
     fontFamily: "'Outfit', 'Segoe UI', sans-serif",
@@ -29,6 +27,31 @@ export const win11Theme: ThemeDefinition = {
     accentGlow: '0 8px 32px rgba(2, 132, 199, 0.35)',
     badge: '🪟',
     decorIcons: ['🪟', '✨']
+  },
+  scene: 'win11-mica-waves',
+  cursor: {
+    preset: 'fluent-arrow',
+    trail: 'soft-halo',
+    trailColor: 'rgba(56, 189, 248, 0.5)',
+    trailSecondaryColor: 'rgba(99, 102, 241, 0.38)',
+    trailDensity: 'low'
+  },
+  clickBurst: {
+    style: 'ring',
+    color: '#38bdf8',
+    secondaryColor: '#ffffff'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'sine', startFreq: 800, endFreq: 400, duration: 0.04, volume: 0.1 },
+    guestbook: { kind: 'sequence', waveform: 'sine', notes: [349.23, 440, 523.25, 698.46], duration: 0.34, spacing: 0.055, volume: 0.075 },
+    easterEgg: { kind: 'sequence', waveform: 'sine', notes: [349.23, 440, 523.25, 698.46], duration: 0.34, spacing: 0.055, volume: 0.075 }
+  },
+  easterEgg: {
+    charm: '🪟',
+    hint: 'Mica glass chime',
+    messages: ['Mica wallpaper bloom refreshed ✨', 'Rounded corners: maximally crisp 🪟', 'Smooth acrylic clarity active 💠'],
+    burstIcons: ['🪟', '✨', '💠'],
+    special: 'prism_wave'
   },
   defaultCardTitles: {
     bio: 'Fluent User Card',

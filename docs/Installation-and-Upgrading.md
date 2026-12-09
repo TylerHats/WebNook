@@ -59,7 +59,40 @@ All persistent user data (`webnook.db`, `.jwt_secret`, custom branding logos, ba
    docker compose pull
    docker compose up -d
    ```
-4. **Automatic Migrations:** WebNook runs SQLite migrations (`schema_migrations` up to v16) automatically on boot, indexing uploads into the `uploads` registry and preserving all users, Nooks, messages, friends, guestbook entries, and stickers. Existing accounts upgrading from pre-v3.4.0 remain gated once on the **Terms & Conditions & Privacy Policy** prompt before using site features.
+4. **Automatic Migrations:** WebNook runs SQLite migrations (`schema_migrations` up to v17) automatically on boot, indexing uploads into the `uploads` registry and preserving all users, Nooks, messages, friends, guestbook entries, and stickers. Existing accounts upgrading from pre-v3.4.0 remain gated once on the **Terms & Conditions & Privacy Policy** prompt before using site features.
+
+---
+
+## Reverse Proxy Upload Limits (Nginx / Cloudflare)
+
+Because Nook **Media Gallery Cards** and the **Personal Media Library** support uploading video and audio files up to **50 MB**, ensure any reverse proxy in front of WebNook allows at least `64M` request bodies and a `120s` read timeout for server-side FFmpeg transcoding:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name nook.example.com;
+
+    # Allow 50 MB audio/video uploads + multipart overhead
+    client_max_body_size 64m;
+
+    location / {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Prevent buffering/timeouts on SSE (/api/events) and video transcoding
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+}
+```
+
+> [!NOTE]
+> If proxying through **Cloudflare** (Free/Pro plans enforce a **100 MB** maximum HTTP request size), WebNook's 50 MB upload cap fits comfortably within the limit, though long-running uploads/transcoding over slow connections may still benefit from direct DNS or adjusting upstream timeouts.
 
 ---
 
@@ -67,7 +100,7 @@ All persistent user data (`webnook.db`, `.jwt_secret`, custom branding logos, ba
 
 Requirements:
 - **Node.js 18+** and **npm**
-- **ffmpeg** recommended on `PATH` for quality-82 WebP image processing and 44.1 kHz MP3 audio transcoding (if omitted, validated uploads fall back cleanly when `ffmpeg` is absent).
+- **ffmpeg** recommended on `PATH` for quality-82 WebP image optimization, H.264/AAC MP4 video transcoding + WebP poster generation, and 44.1 kHz MP3 audio transcoding (if omitted, validated uploads fall back cleanly when `ffmpeg` is absent).
 
 ```bash
 git clone https://github.com/TylerHats/WebNook.git

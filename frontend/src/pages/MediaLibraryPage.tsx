@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { copyToClipboard } from '../utils/clipboard';
-import { HardDrive, Upload, Trash2, Copy, Image as ImageIcon, Music, CheckCircle2, Sparkles, RefreshCw } from 'lucide-react';
+import { HardDrive, Upload, Trash2, Copy, Music, Film, CheckCircle2, Sparkles, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface MediaItem {
   id: number;
@@ -14,6 +14,7 @@ interface MediaItem {
   original_name?: string;
   created_at: string;
   url: string;
+  poster_url?: string;
   in_use: boolean;
 }
 
@@ -21,7 +22,11 @@ interface QuotaInfo {
   usedBytes: number;
   quotaBytes: number;
   quotaMb: number;
+  overprovisionPct?: number;
+  hardCapBytes?: number;
+  hardCapMb?: number;
   percentUsed: number;
+  overQuota?: boolean;
   fileCount: number;
 }
 
@@ -38,7 +43,7 @@ export const MediaLibraryPage: React.FC = () => {
 
   const [files, setFiles] = useState<MediaItem[]>([]);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
-  const [filter, setFilter] = useState<'all' | 'images' | 'audio' | 'unused'>('all');
+  const [filter, setFilter] = useState<'all' | 'images' | 'videos' | 'audio' | 'unused'>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
@@ -97,8 +102,13 @@ export const MediaLibraryPage: React.FC = () => {
       if (res.ok && data.file) {
         setFiles(prev => [data.file, ...prev]);
         if (data.quota) setQuota(data.quota);
-        showToast(data.message || 'Uploaded to Media Library!', 'success');
+        if (data.over_quota && data.quota_warning) {
+          showToast(data.quota_warning, 'warning');
+        } else {
+          showToast(data.message || 'Uploaded to Media Library!', 'success');
+        }
       } else {
+        if (data.quota) setQuota(data.quota);
         showToast(data.error || 'Upload failed', 'error');
       }
     } catch {
@@ -186,13 +196,17 @@ export const MediaLibraryPage: React.FC = () => {
     );
   }
 
-  const unusedCount = files.filter(f => !f.in_use).length;
-  const filteredFiles = files.filter(f => {
+  const visibleFiles = files.filter(f => f.kind !== 'media_poster');
+  const unusedCount = visibleFiles.filter(f => !f.in_use).length;
+  const filteredFiles = visibleFiles.filter(f => {
     if (filter === 'images') return f.mime_type?.startsWith('image/');
+    if (filter === 'videos') return f.mime_type?.startsWith('video/');
     if (filter === 'audio') return f.mime_type?.startsWith('audio/') || f.kind === 'music';
     if (filter === 'unused') return !f.in_use;
     return true;
   });
+
+  const isOverQuota = Boolean(quota?.overQuota || (quota && quota.quotaBytes > 0 && quota.usedBytes > quota.quotaBytes));
 
   return (
     <div style={{ maxWidth: '1000px', margin: '2rem auto', padding: '0 1rem' }}>
@@ -203,7 +217,7 @@ export const MediaLibraryPage: React.FC = () => {
             <span>Personal Media Library</span>
           </h1>
           <p style={{ fontSize: '0.88rem', opacity: 0.78, margin: '0.3rem 0 0' }}>
-            Manage your avatars, banners, stickers, music tracks, and markdown photos.
+            Manage your avatars, banners, stickers, music tracks, videos, and gallery photos.
           </p>
         </div>
 
@@ -213,7 +227,7 @@ export const MediaLibraryPage: React.FC = () => {
             <span>{isUploading ? 'Optimizing & Uploading...' : 'Upload Media'}</span>
             <input
               type="file"
-              accept="image/*,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.webm"
+              accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac"
               disabled={isUploading}
               onChange={handleUpload}
               style={{ display: 'none' }}
@@ -241,27 +255,59 @@ export const MediaLibraryPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Quota Summary Bar */}
+      {/* Quota Summary Bar (Turns Red on Over-Provisioning / Over Quota) */}
       {quota && (
-        <div className="nook-panel" style={{ marginBottom: '1.5rem' }}>
+        <div
+          className="nook-panel"
+          style={{
+            marginBottom: '1.5rem',
+            ...(isOverQuota
+              ? {
+                  borderColor: '#ef4444',
+                  background: 'rgba(127, 29, 29, 0.25)',
+                  boxShadow: '0 0 18px rgba(239, 68, 68, 0.24)'
+                }
+              : {})
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
-            <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>
-              Storage Used: {formatBytes(quota.usedBytes)} / {quota.quotaMb > 0 ? `${quota.quotaMb} MB` : 'Unlimited'}
+            <span style={{ fontWeight: 800, fontSize: '0.94rem', color: isOverQuota ? '#fca5a5' : undefined, display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+              {isOverQuota && <AlertTriangle size={17} color="#ef4444" />}
+              <span>
+                Storage Used: {formatBytes(quota.usedBytes)} / {quota.quotaMb > 0 ? `${quota.quotaMb} MB` : 'Unlimited'}
+              </span>
+              {isOverQuota && (
+                <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: '999px', background: '#ef4444', color: '#ffffff' }}>
+                  OVER QUOTA
+                </span>
+              )}
             </span>
-            <span style={{ fontSize: '0.82rem', opacity: 0.78 }}>
-              {quota.fileCount} file(s) • {quota.quotaMb > 0 ? `${quota.percentUsed}% used` : 'No quota limit'}
+            <span style={{ fontSize: '0.82rem', fontWeight: isOverQuota ? 700 : 400, color: isOverQuota ? '#fca5a5' : undefined, opacity: isOverQuota ? 1 : 0.78 }}>
+              {quota.fileCount} file(s) •{' '}
+              {quota.quotaMb > 0
+                ? `${quota.percentUsed}% used${
+                    quota.overprovisionPct && quota.overprovisionPct > 0
+                      ? ` (hard cap: ${quota.hardCapMb ?? quota.quotaMb} MB w/ +${quota.overprovisionPct}%)`
+                      : ''
+                  }`
+                : 'No quota limit'}
             </span>
           </div>
           {quota.quotaBytes > 0 && (
-            <div style={{ width: '100%', height: '10px', borderRadius: '999px', background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+            <div style={{ width: '100%', height: '10px', borderRadius: '999px', background: isOverQuota ? 'rgba(239, 68, 68, 0.25)' : 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
               <div
                 style={{
                   width: `${Math.min(100, quota.percentUsed)}%`,
                   height: '100%',
-                  background: quota.percentUsed > 90 ? '#ef4444' : quota.percentUsed > 70 ? '#f59e0b' : 'var(--accent-color)',
+                  background: isOverQuota || quota.percentUsed > 90 ? '#ef4444' : quota.percentUsed > 70 ? '#f59e0b' : 'var(--accent-color)',
                   transition: 'width 0.3s ease'
                 }}
               />
+            </div>
+          )}
+          {isOverQuota && (
+            <div style={{ marginTop: '0.7rem', fontSize: '0.82rem', color: '#fecaca', fontWeight: 600 }}>
+              You have exceeded your {quota.quotaMb} MB storage quota and entered the {quota.overprovisionPct ?? 10}% over-provisioning buffer ({quota.hardCapMb ?? quota.quotaMb} MB maximum limit). Clean up unused files below to free up space before large uploads are blocked.
             </div>
           )}
         </div>
@@ -270,9 +316,10 @@ export const MediaLibraryPage: React.FC = () => {
       {/* Filter Tabs */}
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
         {[
-          { id: 'all', label: `All (${files.length})` },
-          { id: 'images', label: `Images (${files.filter(f => f.mime_type?.startsWith('image/')).length})` },
-          { id: 'audio', label: `Audio (${files.filter(f => f.mime_type?.startsWith('audio/') || f.kind === 'music').length})` },
+          { id: 'all', label: `All (${visibleFiles.length})` },
+          { id: 'images', label: `Images (${visibleFiles.filter(f => f.mime_type?.startsWith('image/')).length})` },
+          { id: 'videos', label: `Videos (${visibleFiles.filter(f => f.mime_type?.startsWith('video/')).length})` },
+          { id: 'audio', label: `Audio (${visibleFiles.filter(f => f.mime_type?.startsWith('audio/') || f.kind === 'music').length})` },
           { id: 'unused', label: `Unused (${unusedCount})` }
         ].map(tab => (
           <button
@@ -300,19 +347,29 @@ export const MediaLibraryPage: React.FC = () => {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '1rem' }}>
           {filteredFiles.map(item => {
             const isImage = item.mime_type?.startsWith('image/');
-            const isAudio = item.mime_type?.startsWith('audio/') || item.kind === 'music';
+            const isVideo = item.mime_type?.startsWith('video/');
+            const isAudio = !isVideo && (item.mime_type?.startsWith('audio/') || item.kind === 'music');
             return (
               <div key={item.id} className="nook-panel" style={{ padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                 <div style={{ height: '140px', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
                   {isImage ? (
                     <img src={item.url} alt={item.original_name || item.filename} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                  ) : isVideo ? (
+                    <video
+                      controls
+                      preload="metadata"
+                      playsInline
+                      src={`${item.url}#t=0.001`}
+                      poster={item.poster_url || undefined}
+                      style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                    />
                   ) : isAudio ? (
                     <div style={{ width: '100%', padding: '0.6rem', textAlign: 'center' }}>
                       <Music size={32} color="var(--accent-color)" style={{ marginBottom: '0.4rem' }} />
                       <audio controls src={item.url} style={{ width: '100%', height: '34px' }} />
                     </div>
                   ) : (
-                    <ImageIcon size={32} style={{ opacity: 0.5 }} />
+                    <Film size={32} style={{ opacity: 0.5 }} />
                   )}
                   <span
                     style={{

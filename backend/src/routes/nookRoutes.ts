@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs';
 import { authenticator } from 'otplib';
 import { execute, query, queryOne, runTransaction, uploadsDir } from '../db/connection';
 import { authenticateToken, AuthenticatedRequest, resolveOptionalAuthUser } from '../middleware/authMiddleware';
-import { InvalidMediaError, processImageUpload, processAudioUpload } from '../services/mediaService';
+import { InvalidMediaError, processImageUpload, processAudioUpload, processVideoUpload } from '../services/mediaService';
 import {
   isSafeAudioUrl,
   isSafeUrl,
@@ -19,7 +19,9 @@ import { sandboxCustomCss } from '../utils/cssSandbox';
 import { clearSessionCookie, revokeAllUserSessions } from '../services/sessionService';
 import {
   assertFinalSizeWithinQuota,
+  buildUploadQuotaMeta,
   deleteUploadRecordAndFile,
+  getUserQuotaStatus,
   QuotaExceededError,
   registerUpload,
   reserveQuotaBytes
@@ -85,6 +87,100 @@ function sanitizeTracksOnRead(rawTracks: any): any[] {
   return safe;
 }
 
+const VALID_UPLOAD_URL_RE = /^\/uploads\/[A-Za-z0-9._-]+$/;
+const MEDIA_FRAME_STYLES = new Set(['none', 'theme', 'polaroid', 'filmstrip', 'glass-glow', 'scrapbook-tape', 'minimal']);
+const MEDIA_FILTER_PRESETS = new Set(['none', 'warm', 'vintage', 'bw', 'cool', 'dreamy', 'vivid']);
+const MEDIA_GALLERY_LAYOUTS = new Set([
+  'single-square',
+  'single-wide',
+  'single-portrait',
+  'duo-side-by-side',
+  'duo-stacked',
+  'duo-feature-split',
+  'trio-hero-top',
+  'trio-hero-left',
+  'trio-strip',
+  'quad-grid',
+  'quad-hero-top',
+  'quad-mosaic',
+  'penta-2-3',
+  'penta-hero-grid',
+  'penta-filmstrip'
+]);
+
+function sanitizeMediaGalleryCard(card: any, strictMode: boolean): { valid: boolean; card?: any; error?: string } {
+  const next: any = { ...card };
+  const rawItems = card.media_items;
+  if (rawItems !== undefined && rawItems !== null && !Array.isArray(rawItems)) {
+    if (strictMode) return { valid: false, error: 'Invalid media_items format on Media Gallery card' };
+    next.media_items = [];
+  } else {
+    const list = Array.isArray(rawItems) ? rawItems : [];
+    if (strictMode && list.length > 5) {
+      return { valid: false, error: 'Media Gallery cards can hold a maximum of 5 items' };
+    }
+    const cleanedItems: any[] = [];
+    for (const item of list.slice(0, 5)) {
+      if (!item || typeof item !== 'object') {
+        if (strictMode) return { valid: false, error: 'Invalid item inside Media Gallery card' };
+        continue;
+      }
+      const url = String(item.url || '').trim();
+      if (!VALID_UPLOAD_URL_RE.test(url)) {
+        if (strictMode) {
+          return { valid: false, error: 'Invalid media URL inside Media Gallery card. Only uploaded /uploads/ files are allowed.' };
+        }
+        continue;
+      }
+      const mediaType = item.media_type === 'video' ? 'video' : 'image';
+      const origRaw = item.original_url ? String(item.original_url).trim() : '';
+      let originalUrl: string | undefined;
+      if (origRaw) {
+        if (!VALID_UPLOAD_URL_RE.test(origRaw)) {
+          if (strictMode) {
+            return { valid: false, error: 'Invalid original_url inside Media Gallery card' };
+          }
+        } else {
+          originalUrl = origRaw;
+        }
+      }
+      const posterRaw = item.poster_url ? String(item.poster_url).trim() : '';
+      let posterUrl: string | undefined;
+      if (posterRaw) {
+        if (!VALID_UPLOAD_URL_RE.test(posterRaw)) {
+          if (strictMode) {
+            return { valid: false, error: 'Invalid poster_url inside Media Gallery card' };
+          }
+        } else {
+          posterUrl = posterRaw;
+        }
+      }
+      const itemFilterRaw = item.filter ? String(item.filter) : '';
+      const itemFilter = itemFilterRaw === 'inherit' || MEDIA_FILTER_PRESETS.has(itemFilterRaw) ? itemFilterRaw : undefined;
+      cleanedItems.push({
+        id: String(item.id || `mg_${Date.now()}_${cleanedItems.length}`).slice(0, 64),
+        media_type: mediaType,
+        url,
+        ...(mediaType === 'image' ? { original_url: originalUrl || url } : {}),
+        ...(mediaType === 'video' && posterUrl ? { poster_url: posterUrl } : {}),
+        ...(item.caption ? { caption: String(item.caption).slice(0, 180) } : {}),
+        ...(itemFilter ? { filter: itemFilter } : {}),
+        ...(typeof item.aspect_ratio === 'number' && Number.isFinite(item.aspect_ratio) && item.aspect_ratio > 0
+          ? { aspect_ratio: item.aspect_ratio }
+          : {})
+      });
+    }
+    next.media_items = cleanedItems;
+  }
+
+  next.frame_style = MEDIA_FRAME_STYLES.has(next.frame_style) ? next.frame_style : 'theme';
+  next.filter_preset = MEDIA_FILTER_PRESETS.has(next.filter_preset) ? next.filter_preset : 'none';
+  if (next.gallery_layout && !MEDIA_GALLERY_LAYOUTS.has(next.gallery_layout)) {
+    delete next.gallery_layout;
+  }
+  return { valid: true, card: next };
+}
+
 function sanitizeNookSettingsForRead(nookSettings: any): any {
   if (!nookSettings) return nookSettings;
   const copy = { ...nookSettings };
@@ -138,6 +234,9 @@ function sanitizeNookSettingsForRead(nookSettings: any): any {
           if (Array.isArray(next.music_tracks)) {
             next.music_tracks = sanitizeTracksOnRead(next.music_tracks);
           }
+          if (next.type === 'media_gallery') {
+            return sanitizeMediaGalleryCard(next, false).card || next;
+          }
           return next;
         });
         copy.card_layout_json = JSON.stringify(cleanedLayout);
@@ -177,18 +276,18 @@ router.get('/about', async (req: Request, res: Response) => {
     const channel = channelRow?.value || 'stable';
 
     const installedVersionRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_version"');
-    let currentPkgVersion = '3.6.0';
+    let currentPkgVersion = '3.7.0';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
     } catch {}
 
-    const version = currentPkgVersion || installedVersionRow?.value || '3.6.0';
+    const version = currentPkgVersion || installedVersionRow?.value || '3.7.0';
 
     const latestRelease = {
       tag: version.startsWith('v') ? version : `v${version}`,
       name: `WebNook ${version.startsWith('v') ? version : `v${version}`}`,
-      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Features 34 handcrafted themes (11 brand-new themes + upgraded existing themes), unique Web Audio FX & ambient overlays, 33 hidden interactive Easter Eggs, AST-sandboxed custom CSS, hardened HttpOnly session revocation, real-time SSE updates, invite-only registration, Friend Bulletins, Home Activity Feed, and Personal Media Library.`,
+      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Delivers Theme Engine v2 across 34 handcrafted themes (34 unique SVG cursors & pointer trails including Win9X cursor ghosts, procedural sunbeams/fairy-lights/aurora scenes, custom click bursts, Web Audio synth FX, and bottom-right Easter Eggs on every theme), the new Media Gallery Card (1–5 photos/videos with Pick from Media Library, non-mandatory square crop retaining originals, 7 theme frames & filters, and H.264/AAC MP4 + WebP poster thumbnails), and Admin Storage Over-Provisioning with red over-quota alerts.`,
       published_at: new Date().toISOString()
     };
 
@@ -373,6 +472,14 @@ const AUDIO_MIME_MAP: Record<string, string> = {
 };
 const AUDIO_MIME_SET = new Set(Object.keys(AUDIO_MIME_MAP));
 const AUDIO_EXT_SET = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.webm']);
+const VIDEO_MIME_MAP: Record<string, string> = {
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/x-m4v': '.m4v',
+  'video/webm': '.webm',
+  'video/ogg': '.ogv'
+};
+const VIDEO_EXT_SET = new Set(['.mp4', '.mov', '.m4v', '.webm', '.ogv']);
 
 const mediaStorage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -383,7 +490,11 @@ const mediaStorage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const rawExt = (path.extname(file.originalname || '') || '').toLowerCase();
-    const safeExt = IMAGE_MIME_MAP[file.mimetype] || AUDIO_MIME_MAP[file.mimetype] || (AUDIO_EXT_SET.has(rawExt) ? rawExt : '.bin');
+    const safeExt =
+      IMAGE_MIME_MAP[file.mimetype] ||
+      VIDEO_MIME_MAP[file.mimetype] ||
+      AUDIO_MIME_MAP[file.mimetype] ||
+      (VIDEO_EXT_SET.has(rawExt) ? rawExt : AUDIO_EXT_SET.has(rawExt) ? rawExt : '.bin');
     const safeField = file.fieldname.replace(/[^a-zA-Z0-9_-]/g, '');
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
     cb(null, `${safeField}-${uniqueSuffix}${safeExt}`);
@@ -412,6 +523,29 @@ export const uploadAudio = multer({
     } else {
       cb(new Error('Only MP3, WAV, OGG, M4A, AAC, FLAC, or WebM audio files are allowed'));
     }
+  }
+});
+
+export const uploadMediaGallery = multer({
+  storage: mediaStorage,
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (IMAGE_MIME_MAP[file.mimetype] || VIDEO_MIME_MAP[file.mimetype] || VIDEO_EXT_SET.has(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PNG, JPG, WebP, GIF images or MP4, WebM, MOV, M4V, Ogg videos are allowed'));
+    }
+  }
+});
+
+// Get Current User Media Storage Quota Status (works cleanly even if Media Library tab is disabled)
+router.get('/quota', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const quota = await getUserQuotaStatus(req.user!.id);
+    return res.json({ quota });
+  } catch {
+    return res.status(500).json({ error: 'Failed to load quota status' });
   }
 });
 
@@ -488,18 +622,21 @@ router.post('/upload/avatar', authenticateToken, uploadImage.fields([{ name: 'av
     }
 
     const updatedUser = await queryOne<any>('SELECT avatar_url, avatar_original_url FROM users WHERE id = ?', [req.user!.id]);
+    const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
 
     return res.json({
       message: 'Avatar image uploaded & processed successfully',
       avatar_url: updatedUser.avatar_url,
-      avatar_original_url: updatedUser.avatar_original_url || updatedUser.avatar_url
+      avatar_original_url: updatedUser.avatar_original_url || updatedUser.avatar_url,
+      ...quotaMeta
     });
   } catch (err: any) {
     safeUnlink(avatarFile?.path);
     safeUnlink(originalFile?.path);
     createdFiles.forEach((f) => safeUnlink(f));
     if (err instanceof QuotaExceededError) {
-      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED' });
+      const quota = await getUserQuotaStatus(req.user!.id).catch(() => undefined);
+      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED', quota });
     }
     if (err instanceof InvalidMediaError) {
       return res.status(400).json({ error: err.message });
@@ -584,18 +721,21 @@ router.post('/upload/banner', authenticateToken, uploadImage.fields([{ name: 'ba
     }
 
     const updatedUser = await queryOne<any>('SELECT banner_url, banner_original_url FROM users WHERE id = ?', [req.user!.id]);
+    const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
 
     return res.json({
       message: 'Banner image uploaded & processed successfully',
       banner_url: updatedUser.banner_url,
-      banner_original_url: updatedUser.banner_original_url || updatedUser.banner_url
+      banner_original_url: updatedUser.banner_original_url || updatedUser.banner_url,
+      ...quotaMeta
     });
   } catch (err: any) {
     safeUnlink(bannerFile?.path);
     safeUnlink(originalFile?.path);
     createdFiles.forEach((f) => safeUnlink(f));
     if (err instanceof QuotaExceededError) {
-      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED' });
+      const quota = await getUserQuotaStatus(req.user!.id).catch(() => undefined);
+      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED', quota });
     }
     if (err instanceof InvalidMediaError) {
       return res.status(400).json({ error: err.message });
@@ -636,12 +776,14 @@ router.post('/upload/group-avatar', authenticateToken, uploadImage.single('avata
     });
     createdOutputPath = null;
 
-    return res.json({ message: 'Group avatar uploaded successfully', avatar_url: avatarUrl });
+    const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
+    return res.json({ message: 'Group avatar uploaded successfully', avatar_url: avatarUrl, ...quotaMeta });
   } catch (err: any) {
     safeUnlink(req.file?.path);
     safeUnlink(createdOutputPath || undefined);
     if (err instanceof QuotaExceededError) {
-      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED' });
+      const quota = await getUserQuotaStatus(req.user!.id).catch(() => undefined);
+      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED', quota });
     }
     if (err instanceof InvalidMediaError) {
       return res.status(400).json({ error: err.message });
@@ -682,12 +824,14 @@ router.post('/upload/sticker', authenticateToken, uploadImage.single('sticker'),
     });
     createdOutputPath = null;
 
-    return res.json({ message: 'Custom sticker uploaded successfully', sticker_url: stickerUrl });
+    const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
+    return res.json({ message: 'Custom sticker uploaded successfully', sticker_url: stickerUrl, ...quotaMeta });
   } catch (err: any) {
     safeUnlink(req.file?.path);
     safeUnlink(createdOutputPath || undefined);
     if (err instanceof QuotaExceededError) {
-      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED' });
+      const quota = await getUserQuotaStatus(req.user!.id).catch(() => undefined);
+      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED', quota });
     }
     if (err instanceof InvalidMediaError) {
       return res.status(400).json({ error: err.message });
@@ -740,16 +884,19 @@ router.post('/upload/music', authenticateToken, uploadAudio.single('music'), asy
       filename: processed.filename
     }).catch(() => {});
 
+    const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
     return res.json({
       message: 'Audio file uploaded & processed successfully',
       bg_music_url: musicUrl,
-      music_url: musicUrl
+      music_url: musicUrl,
+      ...quotaMeta
     });
   } catch (err: any) {
     safeUnlink(req.file?.path);
     safeUnlink(createdOutputPath || undefined);
     if (err instanceof QuotaExceededError) {
-      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED' });
+      const quota = await getUserQuotaStatus(req.user!.id).catch(() => undefined);
+      return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED', quota });
     }
     if (err instanceof InvalidMediaError) {
       return res.status(400).json({ error: err.message });
@@ -760,6 +907,171 @@ router.post('/upload/music', authenticateToken, uploadAudio.single('music'), asy
     if (releaseReservation) releaseReservation();
   }
 });
+
+// Upload Photo or Video for a Media Gallery Card (retaining image original when provided)
+router.post(
+  '/upload/media-gallery',
+  authenticateToken,
+  uploadMediaGallery.fields([{ name: 'media', maxCount: 1 }, { name: 'media_original', maxCount: 1 }]),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+    const mediaFile = files?.['media']?.[0] || req.file;
+    const originalFile = files?.['media_original']?.[0];
+    let releaseReservation: (() => void) | null = null;
+    const createdFiles: string[] = [];
+
+    try {
+      if (!mediaFile) {
+        return res.status(400).json({ error: 'No photo or video file uploaded' });
+      }
+
+      const ext = path.extname(mediaFile.originalname || '').toLowerCase();
+      const isVideo =
+        Boolean(VIDEO_MIME_MAP[mediaFile.mimetype]) ||
+        (!IMAGE_MIME_MAP[mediaFile.mimetype] && VIDEO_EXT_SET.has(ext));
+      const isImage = Boolean(IMAGE_MIME_MAP[mediaFile.mimetype]);
+
+      if (!isVideo && !isImage) {
+        safeUnlink(mediaFile.path);
+        safeUnlink(originalFile?.path);
+        return res.status(400).json({ error: 'Unsupported media file format' });
+      }
+
+      const totalIncoming = mediaFile.size + (!isVideo && originalFile ? originalFile.size : 0);
+      releaseReservation = await reserveQuotaBytes(req.user!.id, totalIncoming);
+
+      if (isVideo) {
+        safeUnlink(originalFile?.path);
+        const processedVideo = await processVideoUpload(mediaFile.path, uploadsDir, 'gallery_vid');
+        createdFiles.push(path.join(uploadsDir, processedVideo.filename));
+        if (processedVideo.posterFilename) {
+          createdFiles.push(path.join(uploadsDir, processedVideo.posterFilename));
+        }
+
+        releaseReservation();
+        releaseReservation = null;
+        await assertFinalSizeWithinQuota(
+          req.user!.id,
+          processedVideo.sizeBytes + (processedVideo.posterSizeBytes || 0)
+        );
+
+        await registerUpload({
+          filename: processedVideo.filename,
+          userId: req.user!.id,
+          kind: 'media',
+          mimeType: processedVideo.mimeType,
+          sizeBytes: processedVideo.sizeBytes,
+          originalName: mediaFile.originalname
+        });
+
+        let posterUrl: string | undefined;
+        if (processedVideo.posterFilename) {
+          posterUrl = `/uploads/${processedVideo.posterFilename}`;
+          await registerUpload({
+            filename: processedVideo.posterFilename,
+            userId: req.user!.id,
+            kind: 'media_poster',
+            mimeType: processedVideo.posterMimeType || 'image/webp',
+            sizeBytes: processedVideo.posterSizeBytes || 0,
+            originalName: `${mediaFile.originalname}.poster.webp`
+          });
+        }
+        createdFiles.length = 0;
+
+        const videoUrl = `/uploads/${processedVideo.filename}`;
+        const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
+        return res.json({
+          message: 'Video uploaded & processed successfully',
+          media_type: 'video',
+          url: videoUrl,
+          original_url: videoUrl,
+          ...(posterUrl ? { poster_url: posterUrl } : {}),
+          mime_type: processedVideo.mimeType,
+          size_bytes: processedVideo.sizeBytes,
+          ...quotaMeta
+        });
+      }
+
+      const processedImg = await processImageUpload(mediaFile.path, uploadsDir, 'gallery');
+      createdFiles.push(path.join(uploadsDir, processedImg.filename));
+      const mainUrl = `/uploads/${processedImg.filename}`;
+
+      let processedOrig: { filename: string; sizeBytes: number; mimeType: string } | null = null;
+      if (originalFile) {
+        processedOrig = await processImageUpload(originalFile.path, uploadsDir, 'gallery_orig');
+        createdFiles.push(path.join(uploadsDir, processedOrig.filename));
+      }
+
+      releaseReservation();
+      releaseReservation = null;
+      await assertFinalSizeWithinQuota(
+        req.user!.id,
+        processedImg.sizeBytes + (processedOrig ? processedOrig.sizeBytes : 0)
+      );
+
+      await registerUpload({
+        filename: processedImg.filename,
+        userId: req.user!.id,
+        kind: 'media',
+        mimeType: processedImg.mimeType,
+        sizeBytes: processedImg.sizeBytes,
+        originalName: mediaFile.originalname
+      });
+
+      let resolvedOrigUrl = mainUrl;
+      if (processedOrig && originalFile) {
+        resolvedOrigUrl = `/uploads/${processedOrig.filename}`;
+        await registerUpload({
+          filename: processedOrig.filename,
+          userId: req.user!.id,
+          kind: 'media_orig',
+          mimeType: processedOrig.mimeType,
+          sizeBytes: processedOrig.sizeBytes,
+          originalName: originalFile.originalname
+        });
+      } else if (req.body?.existing_original_url) {
+        const candidateOrig = String(req.body.existing_original_url).trim();
+        if (VALID_UPLOAD_URL_RE.test(candidateOrig)) {
+          const origName = path.basename(candidateOrig);
+          const ownedOrig = await queryOne<any>(
+            'SELECT filename FROM uploads WHERE filename = ? AND user_id = ?',
+            [origName, req.user!.id]
+          );
+          if (ownedOrig) {
+            resolvedOrigUrl = candidateOrig;
+          }
+        }
+      }
+      createdFiles.length = 0;
+
+      const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
+      return res.json({
+        message: 'Photo uploaded & processed successfully',
+        media_type: 'image',
+        url: mainUrl,
+        original_url: resolvedOrigUrl,
+        mime_type: processedImg.mimeType,
+        size_bytes: processedImg.sizeBytes,
+        ...quotaMeta
+      });
+    } catch (err: any) {
+      safeUnlink(mediaFile?.path);
+      safeUnlink(originalFile?.path);
+      createdFiles.forEach((f) => safeUnlink(f));
+      if (err instanceof QuotaExceededError) {
+        const quota = await getUserQuotaStatus(req.user!.id).catch(() => undefined);
+        return res.status(413).json({ error: err.message, code: 'QUOTA_EXCEEDED', quota });
+      }
+      if (err instanceof InvalidMediaError) {
+        return res.status(400).json({ error: err.message });
+      }
+      console.error('Media gallery upload error:', err);
+      return res.status(500).json({ error: 'Failed to upload media item' });
+    } finally {
+      if (releaseReservation) releaseReservation();
+    }
+  }
+);
 
 // Complete Initial User Nook Onboarding Wizard
 router.post('/onboarding/complete', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
@@ -1036,6 +1348,12 @@ router.put('/customization', authenticateToken, async (req: AuthenticatedRequest
               validatedCardTracks.push(check.track);
             }
             nextCard.music_tracks = validatedCardTracks;
+          }
+          if (nextCard.type === 'media_gallery') {
+            const galleryCheck = sanitizeMediaGalleryCard(nextCard, true);
+            if (!galleryCheck.valid) return res.status(400).json({ error: galleryCheck.error });
+            cleanedLayout.push(galleryCheck.card);
+            continue;
           }
           cleanedLayout.push(nextCard);
         }

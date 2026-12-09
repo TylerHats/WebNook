@@ -15,8 +15,6 @@ export const valentinesTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-valentines',
   previewStyle: {
     fontFamily: "'Playfair Display', 'Fredoka', serif",
@@ -29,6 +27,31 @@ export const valentinesTheme: ThemeDefinition = {
     accentGlow: '0 0 18px rgba(251, 113, 133, 0.48)',
     badge: '💘',
     decorIcons: ['💘', '🌹', '💌']
+  },
+  scene: 'valentines-bokeh',
+  cursor: {
+    preset: 'cupid-arrow',
+    trail: 'sparkle-dust',
+    trailColor: 'rgba(251, 113, 133, 0.8)',
+    trailSecondaryColor: 'rgba(253, 164, 175, 0.65)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'hearts',
+    color: '#fb7185',
+    secondaryColor: '#fda4af'
+  },
+  sound: {
+    click: { kind: 'preset', presetName: 'valentineHarp' },
+    guestbook: { kind: 'sequence', waveform: 'sine', notes: [523.25, 659.25, 783.99, 987.77], duration: 0.32, spacing: 0.05, volume: 0.085 },
+    easterEgg: { kind: 'sequence', waveform: 'sine', notes: [523.25, 659.25, 783.99, 987.77], duration: 0.32, spacing: 0.05, volume: 0.085 }
+  },
+  easterEgg: {
+    charm: '💌',
+    hint: 'Open secret love note',
+    messages: ['A wax-sealed valentine card arrived just for you! 💌', 'Bouquet of velvet roses blooming 🌹', 'Sweetheart chord echoed across the harp 💖'],
+    burstIcons: ['💌', '🌹', '💘', '💖'],
+    special: 'petal_gust'
   },
   defaultCardTitles: {
     bio: 'Love Letter & Intro',

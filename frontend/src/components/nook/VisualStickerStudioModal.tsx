@@ -10,6 +10,7 @@ import { SteamWidget } from '../widgets/SteamWidget';
 import { MoviesWidget } from '../widgets/MoviesWidget';
 import { BooksWidget } from '../widgets/BooksWidget';
 import { HobbiesWidget } from '../widgets/HobbiesWidget';
+import { MediaGalleryWidget } from '../widgets/MediaGalleryWidget';
 import { TopFriendsGrid } from './TopFriendsGrid';
 import { GuestbookWidget } from './GuestbookWidget';
 import { MarkdownRenderer } from '../ui/MarkdownRenderer';
@@ -31,6 +32,10 @@ interface CardConfigItem {
   steam_id64?: string;
   steam_display_mode?: 'none' | 'recently_played' | 'top_games' | 'both';
   steam_excluded_games?: string[];
+  media_items?: any[];
+  gallery_layout?: any;
+  frame_style?: any;
+  filter_preset?: any;
 }
 
 interface VisualStickerStudioModalProps {
@@ -451,6 +456,18 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
             )}
             <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(c.content_html || '') }} />
           </div>
+        );
+      case 'media_gallery':
+        return (
+          <MediaGalleryWidget
+            title={c.title || 'Media Gallery'}
+            icon={c.icon}
+            items={c.media_items || []}
+            layout={c.gallery_layout}
+            frameStyle={c.frame_style}
+            filterPreset={c.filter_preset}
+            isPreview
+          />
         );
       default:
         return null;

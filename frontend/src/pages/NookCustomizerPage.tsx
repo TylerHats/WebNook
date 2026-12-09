@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { Palette, Sparkles, Image, Music, Eye, Code, Plus, Trash2, Save, Gamepad2, Layers, CheckSquare, Volume2, Upload, FileText, ArrowUp, ArrowDown, Crop, RotateCcw, Shield, AlertTriangle } from 'lucide-react';
+import { Palette, Sparkles, Image, Music, Eye, Code, Plus, Trash2, Save, Gamepad2, Layers, CheckSquare, Volume2, Upload, FileText, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Crop, RotateCcw, Shield, AlertTriangle, Film, FolderOpen, X, Check, RefreshCw } from 'lucide-react';
 import { StickerCanvas, Sticker } from '../components/nook/StickerCanvas';
 import { PRESET_STICKERS } from '../constants/presetStickers';
 
@@ -10,6 +10,17 @@ const VisualStickerStudioModal = React.lazy(() =>
 );
 import { MusicTrack } from '../components/widgets/MusicWidget';
 import { HobbiesWidget, HobbyItem } from '../components/widgets/HobbiesWidget';
+import {
+  MediaGalleryWidget,
+  MediaGalleryItem,
+  MediaFrameStyle,
+  MediaFilterPreset,
+  MediaGalleryLayout,
+  MEDIA_FRAME_OPTIONS,
+  MEDIA_FILTER_OPTIONS,
+  getLayoutOptionsForCount,
+  getDefaultLayoutForCount
+} from '../components/widgets/MediaGalleryWidget';
 import { ImageCropModal } from '../components/ui/ImageCropModal';
 import { CustomSelect } from '../components/ui/CustomSelect';
 import { MarkdownRenderer } from '../components/ui/MarkdownRenderer';
@@ -33,13 +44,17 @@ import {
 
 export interface NookCardConfig {
   id: string;
-  type: 'bio' | 'music' | 'friends' | 'guestbook' | 'steam' | 'movies' | 'books' | 'hobbies' | 'markdown' | 'html';
+  type: 'bio' | 'music' | 'friends' | 'guestbook' | 'steam' | 'movies' | 'books' | 'hobbies' | 'markdown' | 'html' | 'media_gallery';
   title?: string;
   icon?: string;
   enabled: boolean;
   content_markdown?: string;
   content_html?: string;
   photo_urls?: string[];
+  media_items?: MediaGalleryItem[];
+  gallery_layout?: MediaGalleryLayout;
+  frame_style?: MediaFrameStyle;
+  filter_preset?: MediaFilterPreset;
   favorite_movies?: any[];
   favorite_books?: any[];
   music_tracks?: any[];
@@ -71,6 +86,7 @@ export const NookCustomizerPage: React.FC = () => {
   // Image Crop Modal state
   const pendingAvatarOrigRef = useRef<File | null>(null);
   const pendingBannerOrigRef = useRef<File | null>(null);
+  const pendingGalleryOrigRef = useRef<File | null>(null);
   const skipFirstAutosaveRef = useRef(true);
   const autosaveIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -79,16 +95,37 @@ export const NookCustomizerPage: React.FC = () => {
     file: File | string | null;
     title: string;
     aspectRatio: number;
-    target: 'avatar' | 'banner' | 'sticker';
+    target: 'avatar' | 'banner' | 'sticker' | 'media_gallery';
     isRecrop?: boolean;
+    allowAspectChoice?: boolean;
+    allowSkipCrop?: boolean;
+    cardIdx?: number;
+    itemIdx?: number;
+    existingOriginalUrl?: string;
   }>({
     isOpen: false,
     file: null,
     title: '',
     aspectRatio: 1,
     target: 'avatar',
-    isRecrop: false
+    isRecrop: false,
+    allowAspectChoice: false,
+    allowSkipCrop: false
   });
+
+  const [userQuota, setUserQuota] = useState<{
+    usedBytes: number;
+    quotaBytes: number;
+    quotaMb: number;
+    overprovisionPct: number;
+    hardCapBytes: number;
+    hardCapMb: number;
+    percentUsed: number;
+    overQuota: boolean;
+    fileCount: number;
+  } | null>(null);
+  const [galleryUploadingCardId, setGalleryUploadingCardId] = useState<string | null>(null);
+  const [galleryQuotaError, setGalleryQuotaError] = useState<string | null>(null);
   const [bgColor, setBgColor] = useState('#12131C');
   const [cardBgColor, setCardBgColor] = useState('rgba(255,255,255,0.06)');
   const [accentColor, setAccentColor] = useState('#6366f1');
@@ -215,8 +252,57 @@ export const NookCustomizerPage: React.FC = () => {
   const [cssWarnings, setCssWarnings] = useState<string[]>([]);
   const [isValidatingCss, setIsValidatingCss] = useState(false);
 
+  const [libraryPickerState, setLibraryPickerState] = useState<{
+    isOpen: boolean;
+    cardIdx: number | null;
+    loading: boolean;
+    disabled: boolean;
+    error: string | null;
+    tab: 'all' | 'images' | 'videos';
+    items: Array<{
+      id: number;
+      filename: string;
+      kind: string;
+      mime_type: string;
+      size_bytes: number;
+      original_name?: string;
+      url: string;
+      poster_url?: string;
+      in_use?: boolean;
+    }>;
+  }>({
+    isOpen: false,
+    cardIdx: null,
+    loading: false,
+    disabled: false,
+    error: null,
+    tab: 'all',
+    items: []
+  });
+
+  useEffect(() => {
+    if (!libraryPickerState.isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLibraryPickerState(prev => ({ ...prev, isOpen: false, cardIdx: null }));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [libraryPickerState.isOpen]);
+
   useEffect(() => {
     if (user) {
+      fetch(`/api/nook/quota?_t=${Date.now()}`, {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      })
+        .then(r => (r.ok ? r.json() : null))
+        .then(qData => {
+          if (qData?.quota) setUserQuota(qData.quota);
+        })
+        .catch(() => {});
+
       fetch(`/api/nook/profile/${user.username}?_t=${Date.now()}`, {
         credentials: 'same-origin',
         cache: 'no-store'
@@ -453,6 +539,15 @@ export const NookCustomizerPage: React.FC = () => {
     showToast('Sticker added to canvas!', 'info');
   };
 
+  const applyQuotaMeta = (data: any, showOverWarning = true) => {
+    if (data?.quota) {
+      setUserQuota(data.quota);
+    }
+    if (showOverWarning && data?.over_quota && data?.quota_warning) {
+      showToast(data.quota_warning, 'warning');
+    }
+  };
+
   const handleCustomStickerUpload = async (file: File | null) => {
     if (!file || !user) return;
     const formData = new FormData();
@@ -468,12 +563,245 @@ export const NookCustomizerPage: React.FC = () => {
       if (res.ok) {
         handleAddSticker(data.sticker_url);
         showToast('Custom sticker uploaded & converted to optimized WebP!', 'success');
+        applyQuotaMeta(data, true);
       } else {
+        applyQuotaMeta(data, false);
         showToast(data.error || 'Failed to upload sticker', 'error');
       }
     } catch (e) {
       showToast('Error uploading sticker file', 'error');
     }
+  };
+
+  const handleMediaGalleryUpload = async (
+    cardIdx: number,
+    mainFile: File,
+    opts?: {
+      itemIdx?: number;
+      existingOriginalUrl?: string;
+      aspectRatio?: number;
+      skippedCrop?: boolean;
+      mediaTypeHint?: 'image' | 'video';
+    }
+  ) => {
+    if (!user) return;
+    const targetCard = cardLayout[cardIdx];
+    if (!targetCard) return;
+
+    const currentItems = targetCard.media_items || [];
+    if (opts?.itemIdx === undefined && currentItems.length >= 5) {
+      showToast('Media Gallery cards can hold a maximum of 5 items.', 'error');
+      return;
+    }
+
+    const origFile =
+      opts?.itemIdx === undefined && !opts?.skippedCrop && opts?.mediaTypeHint !== 'video'
+        ? pendingGalleryOrigRef.current
+        : null;
+    pendingGalleryOrigRef.current = null;
+
+    const estimatedIncoming = mainFile.size + (origFile ? origFile.size : 0);
+    if (
+      userQuota &&
+      userQuota.hardCapBytes > 0 &&
+      (opts?.mediaTypeHint === 'video' || mainFile.type.startsWith('video/')) &&
+      userQuota.usedBytes + estimatedIncoming > userQuota.hardCapBytes
+    ) {
+      const msg = `Upload blocked: this video (${(mainFile.size / (1024 * 1024)).toFixed(2)} MB) would exceed your ${userQuota.quotaMb} MB storage cap (+${userQuota.overprovisionPct}% over-provisioning = ${userQuota.hardCapMb} MB max). Delete unused files in your Media Library first.`;
+      setGalleryQuotaError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    setGalleryQuotaError(null);
+    setGalleryUploadingCardId(targetCard.id);
+
+    const formData = new FormData();
+    formData.append('media', mainFile);
+    if (origFile) {
+      formData.append('media_original', origFile);
+    }
+    if (opts?.existingOriginalUrl) {
+      formData.append('existing_original_url', opts.existingOriginalUrl);
+    }
+
+    try {
+      const res = await fetch('/api/nook/upload/media-gallery', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: formData
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        applyQuotaMeta(data, false);
+        const errMsg = data.error || `Upload failed (${res.status})`;
+        if (res.status === 413 || data.code === 'QUOTA_EXCEEDED') {
+          setGalleryQuotaError(errMsg);
+        }
+        showToast(errMsg, 'error');
+        return;
+      }
+
+      setCardLayout(prev =>
+        prev.map((card, idx) => {
+          if (idx !== cardIdx) return card;
+          const existingList = [...(card.media_items || [])];
+          if (opts?.itemIdx !== undefined && existingList[opts.itemIdx]) {
+            existingList[opts.itemIdx] = {
+              ...existingList[opts.itemIdx],
+              url: data.url,
+              original_url: data.original_url || existingList[opts.itemIdx].original_url || data.url,
+              aspect_ratio: opts.aspectRatio ?? existingList[opts.itemIdx].aspect_ratio
+            };
+          } else {
+            if (existingList.length >= 5) return card;
+            existingList.push({
+              id: `mg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              media_type: data.media_type === 'video' ? 'video' : 'image',
+              url: data.url,
+              original_url: data.media_type === 'image' ? data.original_url || data.url : undefined,
+              poster_url: data.media_type === 'video' ? data.poster_url : undefined,
+              caption: '',
+              filter: 'inherit',
+              aspect_ratio: opts?.aspectRatio
+            });
+          }
+          const validLayouts = getLayoutOptionsForCount(existingList.length);
+          const nextLayout =
+            card.gallery_layout && validLayouts.some(l => l.value === card.gallery_layout)
+              ? card.gallery_layout
+              : getDefaultLayoutForCount(existingList.length);
+          return {
+            ...card,
+            media_items: existingList,
+            gallery_layout: nextLayout
+          };
+        })
+      );
+
+      if (data.over_quota && data.quota_warning) {
+        applyQuotaMeta(data, true);
+      } else {
+        applyQuotaMeta(data, false);
+        showToast(
+          opts?.itemIdx !== undefined
+            ? 'Updated photo crop cleanly!'
+            : data.media_type === 'video'
+              ? 'Video uploaded to Media Gallery!'
+              : 'Photo added to Media Gallery!',
+          'success'
+        );
+      }
+    } catch {
+      showToast('Error uploading media gallery item', 'error');
+    } finally {
+      setGalleryUploadingCardId(null);
+    }
+  };
+
+  const openMediaLibraryPicker = async (cardIdx: number) => {
+    setLibraryPickerState(prev => ({
+      ...prev,
+      isOpen: true,
+      cardIdx,
+      loading: true,
+      disabled: false,
+      error: null
+    }));
+
+    try {
+      const res = await fetch('/api/media', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (res.status === 403) {
+        setLibraryPickerState(prev => ({
+          ...prev,
+          loading: false,
+          disabled: true,
+          error: 'Personal Media Library is currently disabled by your site administrator.',
+          items: []
+        }));
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLibraryPickerState(prev => ({
+          ...prev,
+          loading: false,
+          error: data.error || 'Failed to load Personal Media Library'
+        }));
+        return;
+      }
+      if (data.quota) {
+        setUserQuota(data.quota);
+      }
+      const hiddenAuxiliaryKinds = new Set(['media_poster', 'avatar_orig', 'banner_orig', 'media_orig']);
+      const usableItems = (Array.isArray(data.files) ? data.files : []).filter((f: any) => {
+        if (!f || !f.url) return false;
+        if (hiddenAuxiliaryKinds.has(f.kind)) return false;
+        return Boolean(f.mime_type?.startsWith('image/') || f.mime_type?.startsWith('video/'));
+      });
+      setLibraryPickerState(prev => ({
+        ...prev,
+        loading: false,
+        disabled: false,
+        error: null,
+        items: usableItems
+      }));
+    } catch {
+      setLibraryPickerState(prev => ({
+        ...prev,
+        loading: false,
+        error: 'Network error while loading Personal Media Library.'
+      }));
+    }
+  };
+
+  const handlePickLibraryItem = (picked: {
+    mime_type: string;
+    url: string;
+    poster_url?: string;
+    original_name?: string;
+  }) => {
+    const targetIdx = libraryPickerState.cardIdx;
+    if (targetIdx === null) return;
+    const currentCard = cardLayout[targetIdx];
+    if (!currentCard) return;
+    if ((currentCard.media_items || []).length >= 5) {
+      showToast('Media Gallery cards can hold a maximum of 5 items.', 'error');
+      return;
+    }
+
+    const isVideo = Boolean(picked.mime_type?.startsWith('video/'));
+    setCardLayout(prev =>
+      prev.map((card, idx) => {
+        if (idx !== targetIdx) return card;
+        const nextList = [...(card.media_items || [])];
+        if (nextList.length >= 5) return card;
+        nextList.push({
+          id: `mg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          media_type: isVideo ? 'video' : 'image',
+          url: picked.url,
+          original_url: isVideo ? undefined : picked.url,
+          poster_url: isVideo ? picked.poster_url : undefined,
+          caption: '',
+          filter: 'inherit'
+        });
+        const validLayouts = getLayoutOptionsForCount(nextList.length);
+        const nextLayout =
+          card.gallery_layout && validLayouts.some(l => l.value === card.gallery_layout)
+            ? card.gallery_layout
+            : getDefaultLayoutForCount(nextList.length);
+        return {
+          ...card,
+          media_items: nextList,
+          gallery_layout: nextLayout
+        };
+      })
+    );
+    showToast('Added from Media Library (uses no extra storage)!', 'success');
   };
 
   const handleRemoveSticker = (index: number) => {
@@ -799,7 +1127,9 @@ export const NookCustomizerPage: React.FC = () => {
         };
         setMusicTracks(prev => [...prev, newTrack]);
         showToast('Background audio file uploaded & added to playlist!', 'success');
+        applyQuotaMeta(data, true);
       } else {
+        applyQuotaMeta(data, false);
         showToast(data.error || `Failed to upload audio file (${res.status})`, 'error');
       }
     } catch (e) {
@@ -825,8 +1155,10 @@ export const NookCustomizerPage: React.FC = () => {
       const data = await res.json();
       if (res.ok) {
         showToast('Profile avatar updated successfully!', 'success');
+        applyQuotaMeta(data, true);
         refreshUser();
       } else {
+        applyQuotaMeta(data, false);
         showToast(data.error || 'Failed to upload avatar', 'error');
       }
     } catch (e) {
@@ -852,8 +1184,10 @@ export const NookCustomizerPage: React.FC = () => {
       const data = await res.json();
       if (res.ok) {
         showToast('Banner image updated successfully!', 'success');
+        applyQuotaMeta(data, true);
         refreshUser();
       } else {
+        applyQuotaMeta(data, false);
         showToast(data.error || 'Failed to upload banner', 'error');
       }
     } catch (e) {
@@ -1110,7 +1444,7 @@ export const NookCustomizerPage: React.FC = () => {
                       onChange={e => setThemeAnimationsEnabled(e.target.checked)}
                       style={{ width: '18px', height: '18px', accentColor: 'var(--accent-color)', cursor: 'pointer' }}
                     />
-                    <span>✨ Enable Theme Micro-Animations (Ambient Effects &amp; Parallax Overlays)</span>
+                    <span>✨ Enable Theme Scenes, Cursors &amp; Animations (Overlays, Trails &amp; Easter Eggs)</span>
                   </label>
                 )}
               </div>
@@ -1315,6 +1649,29 @@ export const NookCustomizerPage: React.FC = () => {
                 <span>+ Add Custom HTML Card</span>
               </button>
 
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const newCard: NookCardConfig = {
+                    id: `c_mg_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                    type: 'media_gallery',
+                    title: 'Photo & Video Gallery',
+                    enabled: true,
+                    media_items: [],
+                    gallery_layout: 'single-square',
+                    frame_style: 'theme',
+                    filter_preset: 'none'
+                  };
+                  setCardLayout(prev => [...prev, newCard]);
+                  showToast('Added Media Gallery Card! Upload 1–5 photos or videos below.', 'info');
+                }}
+                style={{ padding: '0.45rem 0.8rem', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', background: 'linear-gradient(135deg, #0ea5e9 0%, #10b981 100%)' }}
+              >
+                <Image size={16} />
+                <span>+ Add Media Gallery Card</span>
+              </button>
+
               {/* Add Preformatted Card Dropdown */}
               <div style={{ position: 'relative', display: 'inline-block' }}>
                 <CustomSelect
@@ -1331,13 +1688,18 @@ export const NookCustomizerPage: React.FC = () => {
                       movies: 'Movies & TV Favorites',
                       books: 'Reading Nook & Books',
                       steam: 'Steam Showcase',
-                      guestbook: 'Guestbook Notes'
+                      guestbook: 'Guestbook Notes',
+                      media_gallery: 'Photo & Video Gallery'
                     };
                     const newCard: NookCardConfig = {
                       id: `c_${strVal}_${Date.now()}`,
                       type: strVal as any,
                       title: labels[strVal] || 'Card',
                       enabled: true,
+                      media_items: strVal === 'media_gallery' ? [] : undefined,
+                      gallery_layout: strVal === 'media_gallery' ? 'single-square' : undefined,
+                      frame_style: strVal === 'media_gallery' ? 'theme' : undefined,
+                      filter_preset: strVal === 'media_gallery' ? 'none' : undefined,
                       favorite_movies: strVal === 'movies' ? [] : undefined,
                       favorite_books: strVal === 'books' ? [] : undefined,
                       music_tracks: strVal === 'music' ? [] : undefined,
@@ -1356,7 +1718,8 @@ export const NookCustomizerPage: React.FC = () => {
                     { value: 'hobbies', label: '🎯 Hobbies & Passions' },
                     { value: 'movies', label: '🍿 Movies & TV Showcase' },
                     { value: 'books', label: '📖 Reading Nook & Books' },
-                    { value: 'steam', label: '🎮 Steam Gaming Showcase' }
+                    { value: 'steam', label: '🎮 Steam Gaming Showcase' },
+                    { value: 'media_gallery', label: '🖼️ Media Gallery (1–5 Photos/Videos)' }
                   ]}
                   style={{ minWidth: '210px' }}
                 />
@@ -1432,8 +1795,33 @@ export const NookCustomizerPage: React.FC = () => {
                     />
 
                     {/* Card Type Badge */}
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.45rem', borderRadius: '6px', background: c.type === 'markdown' ? 'rgba(56,189,248,0.2)' : c.type === 'html' ? 'rgba(168,85,247,0.2)' : 'rgba(255,255,255,0.1)', color: c.type === 'markdown' ? '#38bdf8' : c.type === 'html' ? '#c084fc' : 'var(--text-main)', flexShrink: 0, whiteSpace: 'nowrap' }}>
-                      {c.type.toUpperCase()}
+                    <span
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        padding: '0.2rem 0.45rem',
+                        borderRadius: '6px',
+                        background:
+                          c.type === 'markdown'
+                            ? 'rgba(56,189,248,0.2)'
+                            : c.type === 'html'
+                              ? 'rgba(168,85,247,0.2)'
+                              : c.type === 'media_gallery'
+                                ? 'rgba(16,185,129,0.22)'
+                                : 'rgba(255,255,255,0.1)',
+                        color:
+                          c.type === 'markdown'
+                            ? '#38bdf8'
+                            : c.type === 'html'
+                              ? '#c084fc'
+                              : c.type === 'media_gallery'
+                                ? '#34d399'
+                                : 'var(--text-main)',
+                        flexShrink: 0,
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {c.type === 'media_gallery' ? 'MEDIA GALLERY' : c.type.toUpperCase()}
                     </span>
 
                     {/* Card Title Input */}
@@ -1836,7 +2224,9 @@ export const NookCustomizerPage: React.FC = () => {
                                   setBgMusicTitle('');
                                   setAudioFileName('');
                                   showToast('Audio file uploaded to card playlist!', 'success');
+                                  applyQuotaMeta(data, true);
                                 } else {
+                                  applyQuotaMeta(data, false);
                                   showToast(data.error || `Audio upload failed (${res.status})`, 'error');
                                 }
                               } catch (err) {
@@ -2400,7 +2790,9 @@ export const NookCustomizerPage: React.FC = () => {
                                     )
                                   );
                                   showToast('Photo inserted into Markdown card!', 'success');
+                                  applyQuotaMeta(data, true);
                                 } else {
+                                  applyQuotaMeta(data, false);
                                   showToast(data.error || 'Failed to upload image', 'error');
                                 }
                               } catch (err) {
@@ -2477,6 +2869,422 @@ export const NookCustomizerPage: React.FC = () => {
                       </div>
                     </div>
                   )}
+                </div>
+              );
+            }
+
+            if (c.type === 'media_gallery') {
+              const items = c.media_items || [];
+              const layoutOptions = getLayoutOptionsForCount(items.length || 1);
+              const isGalleryUploading = galleryUploadingCardId === c.id;
+              const isOverQuota = Boolean(userQuota?.overQuota);
+
+              return (
+                <div key={c.id} className="nook-panel">
+                  <div className="nook-panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Image size={18} />
+                      <span>{cardNumLabel}</span>
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 700, padding: '0.18rem 0.5rem', borderRadius: '999px', background: 'rgba(14, 165, 233, 0.2)', color: '#7dd3fc' }}>
+                        {items.length} / 5 items
+                      </span>
+                      {userQuota && userQuota.quotaMb > 0 && (
+                        <a
+                          href="/media"
+                          style={{
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            padding: '0.18rem 0.55rem',
+                            borderRadius: '999px',
+                            textDecoration: 'none',
+                            background: isOverQuota ? '#ef4444' : 'rgba(255,255,255,0.1)',
+                            color: isOverQuota ? '#ffffff' : 'var(--text-main)'
+                          }}
+                          title="Open Personal Media Library"
+                        >
+                          {isOverQuota
+                            ? `OVER QUOTA (${userQuota.percentUsed}%)`
+                            : `${(userQuota.usedBytes / (1024 * 1024)).toFixed(1)} / ${userQuota.quotaMb} MB`}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Over-Quota / Hard-Cap Alert Banner */}
+                  {(isOverQuota || galleryQuotaError) && (
+                    <div style={{
+                      marginBottom: '0.85rem',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: '8px',
+                      background: 'rgba(239, 68, 68, 0.18)',
+                      border: '1px solid #ef4444',
+                      color: '#fecaca',
+                      fontSize: '0.8rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.6rem',
+                      flexWrap: 'wrap'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flex: 1, minWidth: '200px' }}>
+                        <AlertTriangle size={16} color="#ef4444" style={{ flexShrink: 0 }} />
+                        <span>
+                          {galleryQuotaError ||
+                            `Storage Warning: You are over your ${userQuota?.quotaMb} MB base quota (${userQuota?.percentUsed}% used, max hard cap ${userQuota?.hardCapMb} MB w/ +${userQuota?.overprovisionPct}%).`}
+                        </span>
+                      </div>
+                      <a href="/media" className="btn-secondary" style={{ fontSize: '0.74rem', padding: '0.25rem 0.6rem', textDecoration: 'none' }}>
+                        Manage Media Library →
+                      </a>
+                    </div>
+                  )}
+
+                  {/* Gallery Upload & Settings Controls */}
+                  <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: '1rem' }}>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label
+                        className="btn-primary"
+                        style={{
+                          cursor: items.length >= 5 || isGalleryUploading ? 'not-allowed' : 'pointer',
+                          opacity: items.length >= 5 || isGalleryUploading ? 0.55 : 1,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          fontSize: '0.82rem',
+                          padding: '0.45rem 0.85rem'
+                        }}
+                      >
+                        <Upload size={15} />
+                        <span>{isGalleryUploading ? 'Processing Upload...' : items.length >= 5 ? 'Gallery Full (5/5)' : '+ Upload Photo or Video'}</span>
+                        <input
+                          type="file"
+                          accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
+                          disabled={items.length >= 5 || isGalleryUploading}
+                          onChange={(e) => {
+                            const inputEl = e.target;
+                            const file = inputEl.files?.[0];
+                            inputEl.value = '';
+                            if (!file) return;
+
+                            if (userQuota && userQuota.hardCapBytes > 0 && userQuota.usedBytes + file.size > userQuota.hardCapBytes && file.type.startsWith('video/')) {
+                              const errMsg = `Upload blocked: video (${(file.size / (1024 * 1024)).toFixed(2)} MB) would exceed your ${userQuota.quotaMb} MB cap (+${userQuota.overprovisionPct}% over-provisioning = ${userQuota.hardCapMb} MB max).`;
+                              setGalleryQuotaError(errMsg);
+                              showToast(errMsg, 'error');
+                              return;
+                            }
+
+                            if (file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name)) {
+                              handleMediaGalleryUpload(cIdx, file, { mediaTypeHint: 'video' });
+                              return;
+                            }
+
+                            if (userQuota && userQuota.hardCapBytes > 0 && userQuota.usedBytes >= userQuota.hardCapBytes) {
+                              const errMsg = `Upload blocked: storage is full (${(userQuota.usedBytes / (1024 * 1024)).toFixed(2)} / ${userQuota.hardCapMb} MB max cap). Delete unused files in your Media Library first.`;
+                              setGalleryQuotaError(errMsg);
+                              showToast(errMsg, 'error');
+                              return;
+                            }
+
+                            pendingGalleryOrigRef.current = file;
+                            setCropModal({
+                              isOpen: true,
+                              file,
+                              title: 'Crop Gallery Photo (1:1 Square Recommended)',
+                              aspectRatio: 1,
+                              target: 'media_gallery',
+                              isRecrop: false,
+                              allowAspectChoice: true,
+                              allowSkipCrop: true,
+                              cardIdx: cIdx
+                            });
+                          }}
+                          style={{ display: 'none' }}
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={items.length >= 5 || isGalleryUploading}
+                        onClick={() => openMediaLibraryPicker(cIdx)}
+                        style={{
+                          cursor: items.length >= 5 || isGalleryUploading ? 'not-allowed' : 'pointer',
+                          opacity: items.length >= 5 || isGalleryUploading ? 0.55 : 1,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          fontSize: '0.82rem',
+                          padding: '0.45rem 0.8rem'
+                        }}
+                        title="Reuse an existing photo or video from your Personal Media Library without using extra storage"
+                      >
+                        <FolderOpen size={15} />
+                        <span>Pick from Library</span>
+                      </button>
+                    </div>
+
+                    <div style={{ minWidth: '175px', flex: '1 1 175px' }}>
+                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, opacity: 0.8, marginBottom: '0.2rem' }}>
+                        Layout ({items.length || 1} {items.length === 1 ? 'Item' : 'Items'})
+                      </label>
+                      <CustomSelect
+                        value={c.gallery_layout || getDefaultLayoutForCount(items.length || 1)}
+                        onChange={(val) => {
+                          setCardLayout(prev =>
+                            prev.map((item, idx) => (idx === cIdx ? { ...item, gallery_layout: String(val) as MediaGalleryLayout } : item))
+                          );
+                        }}
+                        options={layoutOptions}
+                      />
+                    </div>
+
+                    <div style={{ minWidth: '175px', flex: '1 1 175px' }}>
+                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, opacity: 0.8, marginBottom: '0.2rem' }}>
+                        Frame / Border Style
+                      </label>
+                      <CustomSelect
+                        value={c.frame_style || 'theme'}
+                        onChange={(val) => {
+                          setCardLayout(prev =>
+                            prev.map((item, idx) => (idx === cIdx ? { ...item, frame_style: String(val) as MediaFrameStyle } : item))
+                          );
+                        }}
+                        options={MEDIA_FRAME_OPTIONS}
+                      />
+                    </div>
+
+                    <div style={{ minWidth: '165px', flex: '1 1 165px' }}>
+                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, opacity: 0.8, marginBottom: '0.2rem' }}>
+                        Gallery Filter
+                      </label>
+                      <CustomSelect
+                        value={c.filter_preset || 'none'}
+                        onChange={(val) => {
+                          setCardLayout(prev =>
+                            prev.map((item, idx) => (idx === cIdx ? { ...item, filter_preset: String(val) as MediaFilterPreset } : item))
+                          );
+                        }}
+                        options={MEDIA_FILTER_OPTIONS}
+                      />
+                    </div>
+
+                    <div style={{ width: '95px' }}>
+                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, opacity: 0.8, marginBottom: '0.2rem' }}>Header Icon</label>
+                      <input
+                        type="text"
+                        placeholder="🖼️"
+                        value={c.icon || ''}
+                        onChange={e => {
+                          const updated = [...cardLayout];
+                          updated[cIdx].icon = e.target.value;
+                          setCardLayout(updated);
+                        }}
+                        style={{ width: '100%', padding: '0.42rem 0.55rem', borderRadius: '6px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-color)', color: '#fff', fontSize: '0.84rem' }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Per-Item List Editor (Reorder, Re-Crop retaining original, Caption, Filter, Remove) */}
+                  {items.length > 0 && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                      {items.map((item, itemIdx) => (
+                        <div
+                          key={item.id || itemIdx}
+                          style={{
+                            background: 'rgba(0,0,0,0.28)',
+                            border: '1px solid var(--border-color)',
+                            borderRadius: '10px',
+                            padding: '0.55rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.45rem'
+                          }}
+                        >
+                          <div style={{ height: '105px', borderRadius: '6px', overflow: 'hidden', background: 'rgba(0,0,0,0.35)', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {item.media_type === 'video' ? (
+                              <>
+                                <video
+                                  src={`${item.url}#t=0.001`}
+                                  poster={item.poster_url || undefined}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                />
+                                <span style={{ position: 'absolute', top: '4px', left: '4px', background: 'rgba(15,23,42,0.8)', borderRadius: '4px', padding: '2px 5px', fontSize: '0.68rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                                  <Film size={11} /> Video
+                                </span>
+                              </>
+                            ) : (
+                              <img src={item.url} alt={item.caption || 'Gallery item'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            )}
+                          </div>
+
+                          <input
+                            type="text"
+                            placeholder="Optional caption..."
+                            maxLength={180}
+                            value={item.caption || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setCardLayout(prev =>
+                                prev.map((card, idx) =>
+                                  idx === cIdx
+                                    ? {
+                                        ...card,
+                                        media_items: (card.media_items || []).map((mi, mIdx) =>
+                                          mIdx === itemIdx ? { ...mi, caption: val } : mi
+                                        )
+                                      }
+                                    : card
+                                )
+                              );
+                            }}
+                            style={{ width: '100%', padding: '0.32rem 0.5rem', borderRadius: '6px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-color)', color: '#fff', fontSize: '0.76rem' }}
+                          />
+
+                          <select
+                            value={item.filter || 'inherit'}
+                            onChange={(e) => {
+                              const val = e.target.value as MediaFilterPreset | 'inherit';
+                              setCardLayout(prev =>
+                                prev.map((card, idx) =>
+                                  idx === cIdx
+                                    ? {
+                                        ...card,
+                                        media_items: (card.media_items || []).map((mi, mIdx) =>
+                                          mIdx === itemIdx ? { ...mi, filter: val } : mi
+                                        )
+                                      }
+                                    : card
+                                )
+                              );
+                            }}
+                            style={{ width: '100%', padding: '0.28rem 0.4rem', borderRadius: '6px', background: 'rgba(15,23,42,0.85)', border: '1px solid var(--border-color)', color: '#e2e8f0', fontSize: '0.74rem' }}
+                          >
+                            <option value="inherit">Filter: Use Card Filter</option>
+                            {MEDIA_FILTER_OPTIONS.map(f => (
+                              <option key={f.value} value={f.value}>
+                                {f.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.25rem' }}>
+                            <div style={{ display: 'flex', gap: '0.25rem' }}>
+                              <button
+                                type="button"
+                                disabled={itemIdx === 0}
+                                className="btn-secondary"
+                                onClick={() => {
+                                  setCardLayout(prev =>
+                                    prev.map((card, idx) => {
+                                      if (idx !== cIdx) return card;
+                                      const arr = [...(card.media_items || [])];
+                                      [arr[itemIdx - 1], arr[itemIdx]] = [arr[itemIdx], arr[itemIdx - 1]];
+                                      return { ...card, media_items: arr };
+                                    })
+                                  );
+                                }}
+                                style={{ padding: '0.22rem 0.38rem', fontSize: '0.72rem', opacity: itemIdx === 0 ? 0.4 : 1 }}
+                                title="Move Earlier"
+                              >
+                                <ArrowLeft size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={itemIdx === items.length - 1}
+                                className="btn-secondary"
+                                onClick={() => {
+                                  setCardLayout(prev =>
+                                    prev.map((card, idx) => {
+                                      if (idx !== cIdx) return card;
+                                      const arr = [...(card.media_items || [])];
+                                      [arr[itemIdx + 1], arr[itemIdx]] = [arr[itemIdx], arr[itemIdx + 1]];
+                                      return { ...card, media_items: arr };
+                                    })
+                                  );
+                                }}
+                                style={{ padding: '0.22rem 0.38rem', fontSize: '0.72rem', opacity: itemIdx === items.length - 1 ? 0.4 : 1 }}
+                                title="Move Later"
+                              >
+                                <ArrowRight size={12} />
+                              </button>
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '0.25rem' }}>
+                              {item.media_type === 'image' && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => {
+                                    const origUrl = item.original_url || item.url;
+                                    setCropModal({
+                                      isOpen: true,
+                                      file: origUrl,
+                                      title: 'Re-Crop Photo from Original',
+                                      aspectRatio: item.aspect_ratio || 1,
+                                      target: 'media_gallery',
+                                      isRecrop: true,
+                                      allowAspectChoice: true,
+                                      allowSkipCrop: true,
+                                      cardIdx: cIdx,
+                                      itemIdx,
+                                      existingOriginalUrl: origUrl
+                                    });
+                                  }}
+                                  style={{ padding: '0.22rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                                  title="Adjust crop using preserved original image"
+                                >
+                                  <Crop size={12} />
+                                  <span>Re-Crop</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                onClick={() => {
+                                  setCardLayout(prev =>
+                                    prev.map((card, idx) => {
+                                      if (idx !== cIdx) return card;
+                                      const nextItems = (card.media_items || []).filter((_, mIdx) => mIdx !== itemIdx);
+                                      const validLayouts = getLayoutOptionsForCount(nextItems.length || 1);
+                                      const nextLayout =
+                                        card.gallery_layout && validLayouts.some(l => l.value === card.gallery_layout)
+                                          ? card.gallery_layout
+                                          : getDefaultLayoutForCount(nextItems.length || 1);
+                                      return { ...card, media_items: nextItems, gallery_layout: nextLayout };
+                                    })
+                                  );
+                                }}
+                                style={{ padding: '0.22rem 0.4rem', color: '#f87171' }}
+                                title="Remove from Gallery"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Live Gallery Card Preview */}
+                  <div style={{ background: 'rgba(0,0,0,0.22)', border: '1px dashed var(--border-color)', borderRadius: '10px', padding: '0.75rem' }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 700, opacity: 0.65, marginBottom: '0.45rem', textTransform: 'uppercase' }}>
+                      ✨ Live Media Gallery Preview
+                    </div>
+                    <MediaGalleryWidget
+                      title=""
+                      items={items}
+                      layout={c.gallery_layout}
+                      frameStyle={c.frame_style}
+                      filterPreset={c.filter_preset}
+                      isPreview
+                    />
+                  </div>
                 </div>
               );
             }
@@ -2671,21 +3479,264 @@ export const NookCustomizerPage: React.FC = () => {
         imageFile={cropModal.file}
         title={cropModal.title}
         aspectRatio={cropModal.aspectRatio}
-        onCropComplete={(croppedFile) => {
+        allowAspectChoice={cropModal.allowAspectChoice}
+        allowSkipCrop={cropModal.allowSkipCrop}
+        onCropComplete={(croppedFile, meta) => {
           if (cropModal.target === 'avatar') {
             handleAvatarFileUpload(croppedFile, cropModal.isRecrop);
           } else if (cropModal.target === 'banner') {
             handleBannerFileUpload(croppedFile, cropModal.isRecrop);
           } else if (cropModal.target === 'sticker') {
             handleCustomStickerUpload(croppedFile);
+          } else if (cropModal.target === 'media_gallery' && cropModal.cardIdx !== undefined) {
+            handleMediaGalleryUpload(cropModal.cardIdx, croppedFile, {
+              itemIdx: cropModal.itemIdx,
+              existingOriginalUrl: cropModal.existingOriginalUrl,
+              aspectRatio: meta?.aspectRatio,
+              skippedCrop: meta?.skippedCrop,
+              mediaTypeHint: 'image'
+            });
           }
         }}
         onClose={() => {
           pendingAvatarOrigRef.current = null;
           pendingBannerOrigRef.current = null;
-          setCropModal({ ...cropModal, isOpen: false, file: null });
+          pendingGalleryOrigRef.current = null;
+          setCropModal({ ...cropModal, isOpen: false, file: null, allowAspectChoice: false, allowSkipCrop: false });
         }}
       />
+
+      {/* Pick from Personal Media Library Modal */}
+      {libraryPickerState.isOpen && libraryPickerState.cardIdx !== null && (() => {
+        const targetCard = cardLayout[libraryPickerState.cardIdx];
+        const currentCardItems = targetCard?.media_items || [];
+        const existingUrls = new Set(currentCardItems.map(i => i.url));
+        const filteredLib = libraryPickerState.items.filter(it => {
+          if (libraryPickerState.tab === 'images') return it.mime_type?.startsWith('image/');
+          if (libraryPickerState.tab === 'videos') return it.mime_type?.startsWith('video/');
+          return true;
+        });
+
+        const closePicker = () =>
+          setLibraryPickerState(prev => ({ ...prev, isOpen: false, cardIdx: null }));
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pick from Personal Media Library"
+            onClick={closePicker}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(2, 6, 23, 0.8)',
+              backdropFilter: 'blur(6px)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '1rem'
+            }}
+          >
+            <div
+              className="nook-panel"
+              onClick={e => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '780px',
+                maxHeight: '86vh',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.85rem',
+                padding: '1.25rem',
+                overflow: 'hidden'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                  <FolderOpen size={20} color="var(--accent-color)" />
+                  <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800 }}>Pick from Media Library</h3>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, padding: '0.18rem 0.55rem', borderRadius: '999px', background: 'rgba(14, 165, 233, 0.2)', color: '#7dd3fc' }}>
+                    {currentCardItems.length} / 5 items
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePicker}
+                  aria-label="Close Media Library Picker"
+                  style={{ background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer', padding: '4px', opacity: 0.78 }}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {!libraryPickerState.disabled && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    {[
+                      { id: 'all', label: `All (${libraryPickerState.items.length})` },
+                      { id: 'images', label: `Photos (${libraryPickerState.items.filter(f => f.mime_type?.startsWith('image/')).length})` },
+                      { id: 'videos', label: `Videos (${libraryPickerState.items.filter(f => f.mime_type?.startsWith('video/')).length})` }
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setLibraryPickerState(prev => ({ ...prev, tab: tab.id as any }))}
+                        className={libraryPickerState.tab === tab.id ? 'btn-primary' : 'btn-secondary'}
+                        style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem' }}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openMediaLibraryPicker(libraryPickerState.cardIdx!)}
+                    className="btn-secondary"
+                    style={{ fontSize: '0.76rem', padding: '0.32rem 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                    title="Refresh Media Library"
+                  >
+                    <RefreshCw size={13} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+              )}
+
+              <div style={{ flex: 1, overflowY: 'auto', minHeight: '220px', paddingRight: '0.2rem' }}>
+                {libraryPickerState.loading ? (
+                  <div style={{ textAlign: 'center', padding: '3rem 1rem', opacity: 0.75, fontSize: '0.88rem' }}>
+                    Loading your Personal Media Library...
+                  </div>
+                ) : libraryPickerState.error ? (
+                  <div style={{ textAlign: 'center', padding: '2.5rem 1rem', opacity: 0.85, fontSize: '0.88rem' }}>
+                    <p style={{ margin: '0 0 0.75rem 0' }}>{libraryPickerState.error}</p>
+                    {!libraryPickerState.disabled && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => openMediaLibraryPicker(libraryPickerState.cardIdx!)}
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                ) : filteredLib.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '3rem 1rem', opacity: 0.72, fontSize: '0.86rem' }}>
+                    No matching photos or videos found in your library yet. Use <strong>+ Upload Photo or Video</strong> or visit <a href="/media" style={{ color: 'var(--accent-color)' }}>/media</a> to upload media first.
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '0.75rem' }}>
+                    {filteredLib.map(it => {
+                      const isVid = Boolean(it.mime_type?.startsWith('video/'));
+                      const alreadyInCard = existingUrls.has(it.url);
+                      const isCardFull = currentCardItems.length >= 5;
+                      const sizeLabel =
+                        it.size_bytes >= 1024 * 1024
+                          ? `${(it.size_bytes / (1024 * 1024)).toFixed(2)} MB`
+                          : `${Math.max(1, Math.round(it.size_bytes / 1024))} KB`;
+
+                      return (
+                        <div
+                          key={it.id}
+                          style={{
+                            background: 'rgba(0,0,0,0.28)',
+                            border: alreadyInCard ? '1px solid rgba(34, 197, 94, 0.7)' : '1px solid var(--border-color)',
+                            borderRadius: '10px',
+                            padding: '0.5rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.45rem'
+                          }}
+                        >
+                          <div style={{ height: '100px', borderRadius: '6px', overflow: 'hidden', background: 'rgba(0,0,0,0.4)', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {isVid ? (
+                              <>
+                                <video
+                                  src={`${it.url}#t=0.001`}
+                                  poster={it.poster_url || undefined}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                />
+                                <span style={{ position: 'absolute', top: '4px', left: '4px', background: 'rgba(15,23,42,0.85)', borderRadius: '4px', padding: '2px 5px', fontSize: '0.66rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                                  <Film size={10} /> Video
+                                </span>
+                              </>
+                            ) : (
+                              <img
+                                src={it.url}
+                                alt={it.original_name || it.filename}
+                                loading="lazy"
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            )}
+                            {alreadyInCard && (
+                              <span
+                                style={{
+                                  position: 'absolute',
+                                  top: '4px',
+                                  right: '4px',
+                                  background: 'rgba(34, 197, 94, 0.9)',
+                                  color: '#ffffff',
+                                  borderRadius: '999px',
+                                  padding: '1px 6px',
+                                  fontSize: '0.65rem',
+                                  fontWeight: 700,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '2px'
+                                }}
+                              >
+                                <Check size={10} /> In Gallery
+                              </span>
+                            )}
+                          </div>
+
+                          <div
+                            style={{ fontSize: '0.75rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                            title={it.original_name || it.filename}
+                          >
+                            {it.original_name || it.filename}
+                          </div>
+                          <div style={{ fontSize: '0.68rem', opacity: 0.68 }}>
+                            {it.kind} • {sizeLabel}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isCardFull}
+                            onClick={() => handlePickLibraryItem(it)}
+                            className={alreadyInCard ? 'btn-secondary' : 'btn-primary'}
+                            style={{
+                              width: '100%',
+                              padding: '0.32rem 0.5rem',
+                              fontSize: '0.75rem',
+                              opacity: isCardFull ? 0.5 : 1,
+                              cursor: isCardFull ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {isCardFull ? 'Gallery Full' : alreadyInCard ? '+ Add Again' : '+ Add to Gallery'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', paddingTop: '0.45rem', borderTop: '1px solid var(--border-color)' }}>
+                <span style={{ fontSize: '0.74rem', opacity: 0.72 }}>
+                  Reusing files from your Personal Media Library does not consume additional storage quota.
+                </span>
+                <button type="button" onClick={closePicker} className="btn-primary" style={{ fontSize: '0.82rem', padding: '0.4rem 1rem' }}>
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

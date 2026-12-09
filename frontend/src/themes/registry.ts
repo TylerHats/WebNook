@@ -105,8 +105,10 @@ export const ALL_THEMES: ThemeDefinition[] = [
 ];
 
 export const getThemeById = (id: string): ThemeDefinition => {
-  const norm = (id || '').toLowerCase().trim();
-  if (norm === 'win98') return win9xTheme;
+  const norm = (id || '').toLowerCase().trim().replace(/^theme-/, '');
+  if (norm === 'win98' || norm === 'win95' || norm === 'win9x') return win9xTheme;
+  if (norm === 'fluent-eleven') return win11Theme;
+  if (norm === 'vibecord') return discordTheme;
   return ALL_THEMES.find(t => t.id.toLowerCase() === norm) || glassmorphismTheme;
 };
 

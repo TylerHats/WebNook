@@ -617,7 +617,7 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
     const installedCommitRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_commit_sha"');
     const installedCommit = installedCommitRow?.value;
 
-    let currentPkgVersion = '3.6.0';
+    let currentPkgVersion = '3.7.0';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
@@ -993,7 +993,7 @@ export async function createBackupArchiveInternal(): Promise<{ filename: string;
 
     await fs.promises.writeFile(path.join(stageDir, 'backup_metadata.json'), JSON.stringify({
       created_at: new Date().toISOString(),
-      version: '3.6.0',
+      version: '3.7.0',
       type: 'full_compressed'
     }, null, 2));
 
@@ -1334,7 +1334,8 @@ router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
       module_bulletins_enabled: 'true',
       module_activity_feed_enabled: 'true',
       module_media_library_enabled: 'true',
-      media_quota_mb: '100'
+      media_quota_mb: '100',
+      media_overprovision_pct: '10'
     };
     rows.forEach(r => (settings[r.key] = r.value));
     return res.json({ settings });
@@ -1365,7 +1366,12 @@ router.post('/settings', async (req: AuthenticatedRequest, res: Response) => {
 
     for (const [key, value] of Object.entries(settings)) {
       if (PROTECTED_SETTING_KEYS.has(key)) continue;
-      await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, String(value)]);
+      let storedVal = String(value);
+      if (key === 'media_overprovision_pct') {
+        const parsed = parseInt(storedVal, 10);
+        storedVal = String(Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 10);
+      }
+      await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, storedVal]);
     }
 
     invalidateLegalCache();

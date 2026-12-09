@@ -15,8 +15,6 @@ export const deepSpaceTheme: ThemeDefinition = {
   },
   supportsSounds: true,
   supportsAnimations: true,
-  soundPreset: 'none',
-  animationPreset: 'none',
   cssClass: 'theme-deep-space',
   previewStyle: {
     fontFamily: "'Space Grotesk', sans-serif",
@@ -29,6 +27,31 @@ export const deepSpaceTheme: ThemeDefinition = {
     accentGlow: '0 0 18px rgba(56, 189, 248, 0.45)',
     badge: '🪐',
     decorIcons: ['🪐', '🛰️', '☄️']
+  },
+  scene: 'deep-space-warp',
+  cursor: {
+    preset: 'orbital-reticle',
+    trail: 'ink-dots',
+    trailColor: 'rgba(56, 189, 248, 0.65)',
+    trailSecondaryColor: 'rgba(199, 210, 254, 0.5)',
+    trailDensity: 'medium'
+  },
+  clickBurst: {
+    style: 'star-burst',
+    color: '#38bdf8',
+    secondaryColor: '#e0e7ff'
+  },
+  sound: {
+    click: { kind: 'sweep', waveform: 'sine', startFreq: 740, endFreq: 520, duration: 0.16, volume: 0.1 },
+    guestbook: { kind: 'preset', presetName: 'spaceWarp' },
+    easterEgg: { kind: 'preset', presetName: 'spaceWarp' }
+  },
+  easterEgg: {
+    charm: '☄️',
+    hint: 'Engage starship hyperdrive',
+    messages: ['Meteor shower charted across sector 7G! ☄️', 'Hyperdrive thrusters aligned to Orion 🛰️', 'Voyager beacon telemetry: ALL CLEAR 🪐'],
+    burstIcons: ['🪐', '☄️', '🛰️', '✨'],
+    special: 'double_meteor'
   },
   defaultCardTitles: {
     bio: 'Captain Telemetry Log',
