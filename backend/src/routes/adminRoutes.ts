@@ -13,7 +13,8 @@ import { authenticateToken, requireAdmin, AuthenticatedRequest } from '../middle
 import { runMigrations } from '../db/migrations';
 import { sendIntegrationErrorEmail, sendAccountDisabledEmail, sendPasswordResetEmail, sendStyledEmail } from '../services/emailService';
 import { validatePasswordComplexity } from './authRoutes';
-import { getEffectiveBaseUrl, getEmailLinkBaseUrl, safePathInside } from '../utils/security';
+import { createRateLimiter, getEffectiveBaseUrl, getEmailLinkBaseUrl, safePathInside } from '../utils/security';
+import { resolveWithinRoots } from '../utils/fsGuard';
 import { validateAndExtractTarSafe } from '../utils/backupArchive';
 import { invalidateLegalCache } from '../services/legalService';
 import { clearEnsuredUsersCache } from './messageRoutes';
@@ -25,7 +26,15 @@ import { computeReferencedFilenames, deleteUploadRecordAndFile } from '../servic
 import { isSafeUrl } from '../utils/security';
 
 const router = Router();
-router.use(authenticateToken as any, requireAdmin as any);
+// Admin endpoints include expensive operations (backups, restores, orphan scans, updates), so they
+// get their own per-IP ceiling on top of the global API flood limiter.
+const adminLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 600,
+  message: 'Too many admin requests. Please wait a moment and try again.'
+});
+
+router.use(adminLimiter, authenticateToken as any, requireAdmin as any);
 
 const REPO_OWNER = 'TylerHats';
 const REPO_NAME = 'WebNook';
@@ -1083,8 +1092,9 @@ router.get('/backups/download/:filename', async (req: AuthenticatedRequest, res:
   }
 });
 
+const RESTORE_UPLOAD_DIR = path.join(os.tmpdir(), 'webnook-restore');
 const restoreUpload = multer({
-  dest: path.join(os.tmpdir(), 'webnook-restore'),
+  dest: RESTORE_UPLOAD_DIR,
   limits: { fileSize: 512 * 1024 * 1024 }
 });
 
@@ -1117,7 +1127,7 @@ router.post('/backups/restore', restoreUpload.single('backup_file'), async (req:
     const filenameParam = req.body.filename;
 
     if (req.file) {
-      sourcePath = req.file.path;
+      sourcePath = resolveWithinRoots(req.file.path, [RESTORE_UPLOAD_DIR]) || '';
     } else if (filenameParam) {
       const safeBackup = safePathInside(backupsDir, path.basename(String(filenameParam)));
       if (safeBackup) sourcePath = safeBackup;
@@ -1184,8 +1194,9 @@ router.post('/backups/restore', restoreUpload.single('backup_file'), async (req:
     const isValidationErr = /disallowed|unsafe|traversal|outside backup scope|missing webnook\.db|sqlite|header|integrity|size|count/i.test(err?.message || '');
     return res.status(isValidationErr ? 400 : 500).json({ error: `Restore failed: ${err.message}` });
   } finally {
-    if (req.file && fs.existsSync(req.file.path)) {
-      try { fs.unlinkSync(req.file.path); } catch {}
+    const uploadedPath = req.file ? resolveWithinRoots(req.file.path, [RESTORE_UPLOAD_DIR]) : null;
+    if (uploadedPath && fs.existsSync(uploadedPath)) {
+      try { fs.unlinkSync(uploadedPath); } catch {}
     }
   }
 });

@@ -1,6 +1,8 @@
 import sqlite3 from 'sqlite3';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
+import { resolveWithinRoots } from '../utils/fsGuard';
 
 export const dataDir = process.env.DATA_DIR || path.join(__dirname, '../../data');
 if (!fs.existsSync(dataDir)) {
@@ -128,7 +130,17 @@ export async function reopenDatabase(): Promise<void> {
   await queryOne('SELECT 1');
 }
 
-export async function validateSqliteFile(candidatePath: string): Promise<void> {
+/** Restores only ever stage candidate databases in the OS temp dir or the app data dir. */
+function containedDbPath(candidate: string): string {
+  const safePath = resolveWithinRoots(candidate, [os.tmpdir(), dataDir]);
+  if (!safePath) {
+    throw new Error('Database file is outside backup scope');
+  }
+  return safePath;
+}
+
+export async function validateSqliteFile(rawCandidatePath: string): Promise<void> {
+  const candidatePath = containedDbPath(rawCandidatePath);
   if (!fs.existsSync(candidatePath)) {
     throw new Error('Database file does not exist');
   }
@@ -173,7 +185,8 @@ export async function validateSqliteFile(candidatePath: string): Promise<void> {
   });
 }
 
-export async function replaceDatabaseFile(stagedDbPath: string): Promise<void> {
+export async function replaceDatabaseFile(rawStagedDbPath: string): Promise<void> {
+  const stagedDbPath = containedDbPath(rawStagedDbPath);
   if (restoreInProgress) {
     throw new Error('Another database restore is currently in progress');
   }

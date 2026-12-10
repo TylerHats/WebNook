@@ -442,9 +442,14 @@ export function sandboxCustomCss(rawCss: string): { css: string; warnings: strin
     warnings.add(`Custom CSS was truncated to ${MAX_CSS_LENGTH} characters.`);
   }
 
-  // Strip raw HTML tag breakouts iteratively before AST parsing
-  while (/<\s*\/?\s*(style|script)/i.test(source)) {
-    source = source.replace(/<\s*\/?\s*(style|script)[^>]*>/gi, '');
+  // Strip raw HTML tag breakouts before AST parsing, repeating until none remain. The pattern also
+  // matches an unterminated tag at the end of the input, so every pass makes progress (the previous
+  // loop spun forever on CSS containing "<script" without a closing ">"), and it has no ambiguous
+  // quantifiers, so it runs in linear time.
+  for (;;) {
+    const stripped = source.replace(/<\s*(?:\/\s*)?(?:style|script)[^>]*(?:>|$)/gi, '');
+    if (stripped === source) break;
+    source = stripped;
     warnings.add('Stripped embedded HTML tags from CSS.');
   }
 

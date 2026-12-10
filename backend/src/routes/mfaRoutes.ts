@@ -264,7 +264,7 @@ router.post('/passkey/register-options', authenticateToken, mfaVerifyLimiter, as
 });
 
 // Verify Passkey Registration
-router.post('/passkey/register-verify', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/passkey/register-verify', authenticateToken, mfaVerifyLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const user = req.user!;
     const expectedChallenge = consumeChallenge(`reg_${user.id}`);

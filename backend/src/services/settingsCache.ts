@@ -78,7 +78,10 @@ export async function loadSettingsCache(): Promise<CachedSettings> {
         map[r.key] = r.value;
       }
 
-      const siteUrl = (map.site_url || '').trim().replace(/\/+$/, '');
+      const rawSiteUrl = (map.site_url || '').trim();
+      let siteUrlEnd = rawSiteUrl.length;
+      while (siteUrlEnd > 0 && rawSiteUrl[siteUrlEnd - 1] === '/') siteUrlEnd--; // strip trailing slashes (linear time)
+      const siteUrl = rawSiteUrl.slice(0, siteUrlEnd);
       const quotaParsed = parseInt(map.media_quota_mb ?? '100', 10);
       const overprovParsed = parseInt(map.media_overprovision_pct ?? '10', 10);
 

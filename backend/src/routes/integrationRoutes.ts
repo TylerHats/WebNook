@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { queryOne, execute } from '../db/connection';
 import { authenticateToken } from '../middleware/authMiddleware';
 import { sendIntegrationErrorEmail } from '../services/emailService';
-import { createRateLimiter } from '../utils/security';
+import { createRateLimiter, stripTrailingSlashes } from '../utils/security';
 import https from 'https';
 import http from 'http';
 import net from 'net';
@@ -60,12 +60,40 @@ function isPrivateOrReservedIp(ipRaw: string): boolean {
   return false;
 }
 
+/** Plain text from a scraped HTML fragment: removes tags until none remain, then any stray `<` / `>`. */
+function stripHtmlTags(fragment: string): string {
+  let current = fragment;
+  let previous: string;
+  do {
+    previous = current;
+    current = current.replace(/<[^<>]*>/g, '');
+  } while (current !== previous);
+  return current.replace(/[<>]/g, '');
+}
+
+/**
+ * Integrations only ever talk to these public APIs. Every outbound request (including redirects) must
+ * target one of them, so user-supplied handles/queries can never steer the server elsewhere (SSRF).
+ */
+const ALLOWED_EXTERNAL_HOSTS = new Set([
+  'steamcommunity.com',
+  'api.steampowered.com',
+  'store.steampowered.com',
+  'accounts.spotify.com',
+  'api.spotify.com',
+  'open.spotify.com',
+  'api.themoviedb.org',
+  'openlibrary.org'
+]);
+
 function isSafeExternalUrl(urlStr: string): URL | null {
   try {
     const parsed = new URL(urlStr);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.username || parsed.password) return null;
     const rawHost = parsed.hostname.toLowerCase();
     const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+    if (!ALLOWED_EXTERNAL_HOSTS.has(host)) return null;
     if (
       !host ||
       host === 'localhost' ||
@@ -86,7 +114,14 @@ function isSafeExternalUrl(urlStr: string): URL | null {
   }
 }
 
-async function resolveSafeExternalUrl(urlStr: string): Promise<URL> {
+interface ResolvedExternalTarget {
+  url: URL;
+  /** The vetted address; the request connects to exactly this IP (no second DNS lookup). */
+  address: string;
+  family: number;
+}
+
+async function resolveSafeExternalUrl(urlStr: string): Promise<ResolvedExternalTarget> {
   const parsed = isSafeExternalUrl(urlStr);
   if (!parsed) {
     throw new Error('Disallowed external URL');
@@ -94,18 +129,35 @@ async function resolveSafeExternalUrl(urlStr: string): Promise<URL> {
   const host = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
     ? parsed.hostname.slice(1, -1)
     : parsed.hostname;
-  if (!net.isIPv4(host) && !net.isIPv6(host)) {
-    const addrs = await dns.promises.lookup(host, { all: true });
-    if (!addrs || addrs.length === 0) {
-      throw new Error('Hostname lookup returned no addresses');
-    }
-    for (const entry of addrs) {
-      if (isPrivateOrReservedIp(entry.address)) {
-        throw new Error('Disallowed private/internal DNS resolution');
-      }
+  if (net.isIP(host)) {
+    return { url: parsed, address: host, family: net.isIPv6(host) ? 6 : 4 };
+  }
+  const addrs = await dns.promises.lookup(host, { all: true });
+  if (!addrs || addrs.length === 0) {
+    throw new Error('Hostname lookup returned no addresses');
+  }
+  for (const entry of addrs) {
+    if (isPrivateOrReservedIp(entry.address)) {
+      throw new Error('Disallowed private/internal DNS resolution');
     }
   }
-  return parsed;
+  return { url: parsed, address: addrs[0].address, family: addrs[0].family };
+}
+
+/**
+ * `lookup` override that pins the socket to the address vetted above, closing the DNS-rebinding
+ * window between the safety check and the actual connection. TLS still verifies the real hostname.
+ */
+function pinnedLookup(address: string, family: number) {
+  return (_hostname: string, options: any, callback: any) => {
+    const cb = typeof options === 'function' ? options : callback;
+    const opts = typeof options === 'function' ? {} : options || {};
+    if (opts.all) {
+      cb(null, [{ address, family }]);
+    } else {
+      cb(null, address, family);
+    }
+  };
 }
 
 // Helper HTTP/HTTPS text getter with timeout, size cap, DNS SSRF check & safe redirect limit
@@ -114,7 +166,8 @@ async function fetchText(urlStr: string, headers: Record<string, string> = {}, r
     throw new Error('Too many redirects');
   }
 
-  const parsedUrl = await resolveSafeExternalUrl(urlStr);
+  const target = await resolveSafeExternalUrl(urlStr);
+  const parsedUrl = target.url;
 
   return new Promise((resolve, reject) => {
     const defaultHeaders = {
@@ -125,12 +178,15 @@ async function fetchText(urlStr: string, headers: Record<string, string> = {}, r
     };
 
     const client = parsedUrl.protocol === 'https:' ? https : http;
-    const req = client.get(parsedUrl, { headers: defaultHeaders }, (res) => {
+    const req = client.get(parsedUrl, { headers: defaultHeaders, lookup: pinnedLookup(target.address, target.family) as any }, (res) => {
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        let redirectUrl = res.headers.location;
-        if (redirectUrl.startsWith('/')) {
-          redirectUrl = `${parsedUrl.protocol}//${parsedUrl.host}${redirectUrl}`;
+        let redirectUrl: string;
+        try {
+          // Resolves relative and protocol-relative locations; the target is re-vetted by fetchText().
+          redirectUrl = new URL(res.headers.location, parsedUrl).toString();
+        } catch {
+          return reject(new Error('Invalid redirect location'));
         }
         return fetchText(redirectUrl, headers, redirectCount + 1).then(resolve).catch(reject);
       }
@@ -158,7 +214,8 @@ function fetchJson(url: string, headers: Record<string, string> = {}): Promise<a
 }
 
 async function postForm(urlStr: string, bodyObj: Record<string, string>, headers: Record<string, string> = {}): Promise<string> {
-  const url = await resolveSafeExternalUrl(urlStr);
+  const target = await resolveSafeExternalUrl(urlStr);
+  const url = target.url;
   if (url.protocol !== 'https:') {
     throw new Error('Disallowed external POST URL');
   }
@@ -170,6 +227,7 @@ async function postForm(urlStr: string, bodyObj: Record<string, string>, headers
       port: url.port || 443,
       path: url.pathname + url.search,
       method: 'POST',
+      lookup: pinnedLookup(target.address, target.family) as any,
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Content-Length': Buffer.byteLength(postData),
@@ -214,7 +272,8 @@ function parseSteamInput(input: string): { type: 'steamid64' | 'vanity'; value: 
   raw = raw.trim();
 
   // Strip trailing slashes and common query params
-  raw = raw.replace(/\?.*$/, '').replace(/\/+$/, '');
+  const queryIdx = raw.indexOf('?');
+  raw = stripTrailingSlashes(queryIdx >= 0 ? raw.slice(0, queryIdx) : raw);
 
   if (raw.includes('/profiles/')) {
     const parts = raw.split('/profiles/');
@@ -474,7 +533,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
 
                   if (nameMatch) {
                     const appId = parseInt(nameMatch[1], 10);
-                    const nameStr = nameMatch[2].replace(/<[^>]+>/g, '').trim();
+                    const nameStr = stripHtmlTags(nameMatch[2]).trim();
 
                     if (nameStr && !htmlGames.some(existing => existing.name.toLowerCase() === nameStr.toLowerCase())) {
                       const hoursNum = hoursMatch ? parseFloat(hoursMatch[1].replace(',', '')) : 0;
@@ -657,7 +716,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
 
             if (nameMatch) {
               const appId = parseInt(nameMatch[1], 10);
-              const nameStr = nameMatch[2].replace(/<[^>]+>/g, '').trim();
+              const nameStr = stripHtmlTags(nameMatch[2]).trim();
 
               if (nameStr && !games.some(existing => existing.name.toLowerCase() === nameStr.toLowerCase())) {
                 const hoursNum = hoursMatch ? parseFloat(hoursMatch[1].replace(',', '')) : 0;

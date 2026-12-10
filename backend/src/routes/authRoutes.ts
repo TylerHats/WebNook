@@ -6,7 +6,7 @@ import { execute, query, queryOne } from '../db/connection';
 import { authenticateToken, AuthenticatedRequest, JWT_SECRET } from '../middleware/authMiddleware';
 import { authenticator } from 'otplib';
 import { sendEmailVerificationEmail, sendPasswordResetEmail, getSmtpSettings } from '../services/emailService';
-import { createRateLimiter, getEmailLinkBaseUrl } from '../utils/security';
+import { createRateLimiter, getEmailLinkBaseUrl, isPlausibleEmail } from '../utils/security';
 import { getCurrentLegalVersion } from '../services/legalService';
 import { getCachedSettingsSync } from '../services/settingsCache';
 import {
@@ -143,7 +143,7 @@ router.post('/register', registerLimiter, async (req: Request, res: Response) =>
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
-    if (cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!isPlausibleEmail(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address (max 254 characters)' });
     }
 

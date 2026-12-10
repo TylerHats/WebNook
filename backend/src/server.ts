@@ -7,11 +7,12 @@ import http from 'http';
 import { runMigrations } from './db/migrations';
 import { dataDir, execute, isRestoreInProgress, queryOne, uploadsDir } from './db/connection';
 import { authenticateToken, AuthenticatedRequest, resolveOptionalAuthUser } from './middleware/authMiddleware';
-import { isHttpsRequest, parseCookies, resolveTrustedBaseUrl, safePathInside } from './utils/security';
+import { createRateLimiter, isHttpsRequest, parseCookies, resolveTrustedBaseUrl, safePathInside } from './utils/security';
 import { InvalidMediaError } from './services/mediaService';
 import { initBackupScheduler } from './services/backupScheduler';
 import { getCachedSettingsSync, getCachedSiteOrigin, getCachedSiteUrl, loadSettingsCache } from './services/settingsCache';
 import { registerSseClient } from './services/realtimeService';
+import { resolveWithinRoots, scratchAndDataRoots } from './utils/fsGuard';
 
 import authRoutes from './routes/authRoutes';
 import mfaRoutes from './routes/mfaRoutes';
@@ -149,6 +150,18 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// Coarse per-IP flood protection for every API, upload, branding and page request. The ceilings
+// are deliberately generous (stricter per-route limiters still guard login, MFA, uploads...), so
+// normal use never hits them, even when several users share one proxy IP because TRUST_PROXY is unset.
+const apiFloodLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 3000,
+  message: 'Too many requests from this address. Please slow down and try again in a minute.'
+});
+const staticFloodLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 6000 });
+app.use('/api', apiFloodLimiter);
+app.use(['/uploads', '/branding'], staticFloodLimiter);
 
 // Return 503 during live database restore swaps to avoid contention
 app.use('/api', (req, res, next) => {
@@ -505,7 +518,7 @@ if (fs.existsSync(frontendDist)) {
       }
     }
   }));
-  app.get('*', (req, res) => {
+  app.get('*', staticFloodLimiter, (req, res) => {
     if (!req.path.startsWith('/api') && !req.path.startsWith('/uploads') && !req.path.startsWith('/branding') && !req.path.startsWith('/assets')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
       res.setHeader('Pragma', 'no-cache');
@@ -523,9 +536,10 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   if (!err) return next();
 
   const cleanupFile = (f?: any) => {
-    if (f?.path) {
+    const safePath = resolveWithinRoots(f?.path, scratchAndDataRoots(uploadsDir, dataDir));
+    if (safePath) {
       try {
-        if (fs.existsSync(f.path)) fs.unlinkSync(f.path);
+        if (fs.existsSync(safePath)) fs.unlinkSync(safePath);
       } catch {}
     }
   };

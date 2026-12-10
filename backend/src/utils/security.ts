@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response, NextFunction, RequestHandler } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import sanitizeHtmlLib from 'sanitize-html';
 import { dataDir, queryOne } from '../db/connection';
 import { getCachedSiteUrl, isSettingsCacheLoaded } from '../services/settingsCache';
@@ -83,14 +84,36 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Removes trailing "/" characters in linear time (a `/\/+$/` regex backtracks polynomially on
+ * long runs of slashes in untrusted input).
+ */
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+
+/** Linear-time e-mail shape check used for sign-up and setup (local@domain.tld, max 254 chars). */
+export function isPlausibleEmail(value: string): boolean {
+  if (!value || value.length > 254) return false;
+  const at = value.indexOf('@');
+  if (at <= 0 || at !== value.lastIndexOf('@')) return false;
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1);
+  if (/\s/.test(local) || /\s/.test(domain)) return false;
+  const dot = domain.lastIndexOf('.');
+  return dot > 0 && dot < domain.length - 1;
+}
+
 export function normalizeConfiguredUrl(raw?: string): string | null {
   if (!raw) return null;
-  const trimmed = raw.trim().replace(/\/+$/, '');
+  const trimmed = stripTrailingSlashes(raw.trim());
   if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return `${parsed.protocol}//${parsed.host}${parsed.pathname === '/' ? '' : parsed.pathname}`.replace(/\/+$/, '');
+      return stripTrailingSlashes(`${parsed.protocol}//${parsed.host}${parsed.pathname === '/' ? '' : parsed.pathname}`);
     }
   } catch {
     return null;
@@ -223,71 +246,61 @@ export function safePathInside(baseDir: string, relativePath: string): string | 
   return resolvedTarget;
 }
 
-export function createRateLimiter(opts: { windowMs: number; max: number; message?: string }) {
-  const hits = new Map<string, { count: number; resetAt: number }>();
-
-  const cleanup = setInterval(() => {
-    const now = Date.now();
-    for (const [key, entry] of hits.entries()) {
-      if (entry.resetAt <= now) {
-        hits.delete(key);
-      }
+/**
+ * Per-client-IP fixed-window rate limiter (in-memory), backed by express-rate-limit.
+ * Responds with HTTP 429 `{ error }` once `max` requests are exceeded within `windowMs`.
+ * Client IPs come from `req.ip`, so X-Forwarded-For is only honoured when TRUST_PROXY is set.
+ */
+export function createRateLimiter(opts: { windowMs: number; max: number; message?: string }): RequestHandler {
+  const errorMessage = opts.message || 'Too many requests, please try again later.';
+  return rateLimit({
+    windowMs: opts.windowMs,
+    limit: opts.max,
+    legacyHeaders: true, // X-RateLimit-Limit / X-RateLimit-Remaining (unchanged for clients)
+    standardHeaders: false,
+    // WebNook logs its own TRUST_PROXY guidance when X-Forwarded-For arrives untrusted.
+    validate: { xForwardedForHeader: false },
+    handler: (_req: Request, res: Response) => {
+      res.status(429).json({ error: errorMessage });
     }
-  }, Math.max(30000, opts.windowMs));
-  cleanup.unref();
-
-  return (req: Request, res: Response, next: NextFunction) => {
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
-    const now = Date.now();
-    let entry = hits.get(ip);
-
-    if (!entry || entry.resetAt <= now) {
-      if (!entry && hits.size >= 10000) {
-        for (const [key, val] of hits.entries()) {
-          if (val.resetAt <= now) {
-            hits.delete(key);
-          }
-        }
-        if (hits.size >= 10000) {
-          const oldestKey = hits.keys().next().value;
-          if (oldestKey !== undefined) hits.delete(oldestKey);
-        }
-      }
-      entry = { count: 1, resetAt: now + opts.windowMs };
-      hits.set(ip, entry);
-    } else {
-      entry.count += 1;
-    }
-
-    const remaining = Math.max(0, opts.max - entry.count);
-    res.setHeader('X-RateLimit-Limit', String(opts.max));
-    res.setHeader('X-RateLimit-Remaining', String(remaining));
-
-    if (entry.count > opts.max) {
-      return res.status(429).json({
-        error: opts.message || 'Too many requests, please try again later.'
-      });
-    }
-    return next();
-  };
+  });
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  colon: ':',
+  tab: '\t',
+  newline: '\n'
+};
+
+/** Decodes one level of numeric and common named HTML entities in a single left-to-right pass. */
+function decodeHtmlEntitiesOnce(str: string): string {
+  return str.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,7}));?/gi, (match, dec, hex, name) => {
+    if (dec || hex) {
+      const code = dec ? Number(dec) : parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    }
+    const named = NAMED_HTML_ENTITIES[String(name).toLowerCase()];
+    return named !== undefined ? named : match;
+  });
+}
+
+/**
+ * Fully decodes (possibly nested) HTML entities for URL safety checks. Decoding is repeated until
+ * the value stops changing (bounded), so `&amp;#106;avascript:` is seen as `javascript:`.
+ */
 function decodeHtmlEntities(str: string): string {
-  return str
-    .replace(/&#(\d+);?/g, (_, dec) => {
-      const code = Number(dec);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-    })
-    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-    })
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&colon;/gi, ':');
+  let current = str;
+  for (let i = 0; i < 5; i++) {
+    const next = decodeHtmlEntitiesOnce(current);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 export function isSafeUrl(url: string, allowRelative = false, allowMailto = true): boolean {
