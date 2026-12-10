@@ -43,6 +43,8 @@ Featuring **34 handcrafted themes** powered by declarative **Theme Engine v2** (
 
 WebNook is published on Docker Hub as [`tylerhats/webnook`](https://hub.docker.com/r/tylerhats/webnook).
 
+> **Release automation:** publishing a GitHub Release builds the multi-arch (`linux/amd64` + `linux/arm64`) image with GitHub Actions and pushes it to Docker Hub as `tylerhats/webnook:X.Y.Z`, `:X.Y`, `:X` and `:latest` (stable releases only; pre-releases only get their exact tag).
+
 Create a `docker-compose.yml` file:
 
 ```yaml
