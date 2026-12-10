@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { usePWA } from '../context/PWAContext';
@@ -464,7 +464,7 @@ export const AccountSettingsPage: React.FC = () => {
         return;
       }
 
-      const attResp = await startRegistration(options);
+      const attResp = await startRegistration({ optionsJSON: options });
 
       const verifyRes = await fetch('/api/mfa/passkey/register-verify', {
         method: 'POST',

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { usePWA } from '../context/PWAContext';
@@ -102,7 +102,7 @@ export const UserOnboardingPage: React.FC = () => {
         showToast(options.error || 'Password verification failed', 'error');
         return;
       }
-      const attResp = await startRegistration(options);
+      const attResp = await startRegistration({ optionsJSON: options });
 
       const verifyRes = await fetch('/api/mfa/passkey/register-verify', {
         method: 'POST',

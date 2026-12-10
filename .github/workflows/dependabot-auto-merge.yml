@@ -15,14 +15,16 @@ name: Dependabot auto-merge
 on:
   pull_request:
 
-permissions:
-  contents: write
-  pull-requests: write
+# No default token permissions; the job below asks only for what it needs.
+permissions: {}
 
 jobs:
   auto-merge:
     name: Enable auto-merge for safe updates
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # enable auto-merge (squash) on the PR
+      pull-requests: write # comment on PRs that need a manual review
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.actor == 'dependabot[bot]' &&
