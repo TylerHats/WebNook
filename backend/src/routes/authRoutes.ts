@@ -6,7 +6,7 @@ import { execute, query, queryOne } from '../db/connection';
 import { authenticateToken, AuthenticatedRequest, JWT_SECRET } from '../middleware/authMiddleware';
 import { authenticator } from 'otplib';
 import { sendEmailVerificationEmail, sendPasswordResetEmail, getSmtpSettings } from '../services/emailService';
-import { createRateLimiter, getEffectiveBaseUrl } from '../utils/security';
+import { createRateLimiter, getEmailLinkBaseUrl } from '../utils/security';
 import { getCurrentLegalVersion } from '../services/legalService';
 import { getCachedSettingsSync } from '../services/settingsCache';
 import {
@@ -262,8 +262,8 @@ router.post('/register', registerLimiter, async (req: Request, res: Response) =>
       expiresAt
     ]);
 
-    const baseUrl = await getEffectiveBaseUrl(req);
-    sendEmailVerificationEmail(cleanEmail, cleanUsername, verifyToken, baseUrl);
+    // Email links are built only from the configured Public Site URL / ORIGIN (never the Host header).
+    sendEmailVerificationEmail(cleanEmail, cleanUsername, verifyToken).catch(() => {});
 
     await issueSessionCookie(req, res, {
       id: userId,
@@ -568,6 +568,13 @@ router.post('/resend-verification', authenticateToken, resetLimiter, async (req:
       });
     }
 
+    const baseUrl = await getEmailLinkBaseUrl();
+    if (!baseUrl) {
+      return res.status(503).json({
+        error: 'Verification emails are unavailable until the administrator configures the Public Site URL (or ORIGIN). Please contact your instance administrator.'
+      });
+    }
+
     const verifyToken = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 86400000).toISOString();
 
@@ -578,7 +585,6 @@ router.post('/resend-verification', authenticateToken, resetLimiter, async (req:
       expiresAt
     ]);
 
-    const baseUrl = await getEffectiveBaseUrl(req);
     const sent = await sendEmailVerificationEmail(user.email, user.username, verifyToken, baseUrl);
     if (!sent) {
       return res.status(502).json({ error: 'Failed to deliver verification email. Please check SMTP configuration or try again later.' });
@@ -607,6 +613,14 @@ router.post('/forgot-password', resetLimiter, async (req: Request, res: Response
       });
     }
 
+    // Never derive reset links from the request Host header (password-reset poisoning).
+    const baseUrl = await getEmailLinkBaseUrl();
+    if (!baseUrl) {
+      return res.status(503).json({
+        error: 'Password reset emails are unavailable until the administrator configures the Public Site URL (or ORIGIN). Please contact your instance administrator to reset your password.'
+      });
+    }
+
     const cleanEmail = String(email).trim().toLowerCase();
     const user = await queryOne<any>("SELECT id, username, email, is_disabled, role FROM users WHERE email = ? AND role != 'system'", [cleanEmail]);
     if (user && !user.is_disabled) {
@@ -619,7 +633,6 @@ router.post('/forgot-password', resetLimiter, async (req: Request, res: Response
         [resetToken, user.id, expiresAt]
       );
 
-      const baseUrl = await getEffectiveBaseUrl(req);
       await sendPasswordResetEmail(user.email, user.username, resetToken, baseUrl);
     }
 

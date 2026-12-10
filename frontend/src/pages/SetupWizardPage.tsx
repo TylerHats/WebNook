@@ -53,7 +53,9 @@ export const SetupWizardPage: React.FC = () => {
           admin_username: adminUsername,
           admin_email: adminEmail,
           admin_password: adminPassword,
-          admin_display_name: adminDisplayName
+          admin_display_name: adminDisplayName,
+          // Seed the Public Site URL from the admin's browser so email links use a trusted origin.
+          site_url: window.location.origin
         })
       });
 
