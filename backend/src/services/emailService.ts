@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 import { query } from '../db/connection';
-import { escapeHtml, getEmailLinkBaseUrl, isSafeUrl } from '../utils/security';
+import { escapeHtml, getEmailLinkBaseUrl, isSafeUrl, stripTrailingSlashes } from '../utils/security';
 
 interface EmailOptions {
   to: string;
@@ -187,7 +187,7 @@ export async function sendStyledEmail(options: EmailOptions): Promise<boolean> {
     console.log(`[Email Service] Email sent successfully to ${options.to}`);
     return true;
   } catch (err: any) {
-    console.error(`[Email Service Error] Failed to send email to ${options.to}:`, err.message);
+    console.error('[Email Service Error] Failed to send email to %s:', String(options.to), err?.message);
     return false;
   }
 }
@@ -219,7 +219,7 @@ export async function sendPasswordResetEmail(email: string, username: string, re
     console.warn('[WebNook] Not sending password reset email: public site URL is not configured.');
     return false;
   }
-  const cleanBase = resolvedBase.replace(/\/+$/, '');
+  const cleanBase = stripTrailingSlashes(resolvedBase);
   const resetUrl = `${cleanBase}/reset-password?token=${encodeURIComponent(resetToken)}`;
   const safeUsername = escapeHtml(username);
 
@@ -245,7 +245,7 @@ export async function sendEmailVerificationEmail(email: string, username: string
     console.warn('[WebNook] Not sending email verification email: public site URL is not configured.');
     return false;
   }
-  const cleanBase = resolvedBase.replace(/\/+$/, '');
+  const cleanBase = stripTrailingSlashes(resolvedBase);
   const verifyUrl = `${cleanBase}/verify-email?token=${encodeURIComponent(token)}`;
   const safeUsername = escapeHtml(username);
   const config = await getSmtpSettings();

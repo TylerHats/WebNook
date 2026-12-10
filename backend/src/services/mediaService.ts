@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
+import { dataDir, uploadsDir } from '../db/connection';
+import { resolveWithinRoots, scratchAndDataRoots } from '../utils/fsGuard';
 
 const FFMPEG_PATH = process.env.FFMPEG_PATH || (fs.existsSync('/usr/bin/ffmpeg') ? '/usr/bin/ffmpeg' : 'ffmpeg');
 const MAX_CONCURRENT_FFMPEG = 3;
@@ -47,9 +49,22 @@ function withFfmpegSlot<T>(fn: () => Promise<T>): Promise<T> {
   return start();
 }
 
+// Media processing only ever touches multer temp files and the app's upload/data directories.
+const MEDIA_FILE_ROOTS = scratchAndDataRoots(uploadsDir, dataDir);
+
+function containedPath(filePath: string, what: string, allowRoot = false): string {
+  const safePath = resolveWithinRoots(filePath, MEDIA_FILE_ROOTS, { allowRoot });
+  if (!safePath) {
+    throw new InvalidMediaError(`Refusing to process ${what} outside the upload directories.`);
+  }
+  return safePath;
+}
+
 function readMagicHeader(filePath: string, length = 16): Buffer | null {
+  const safePath = resolveWithinRoots(filePath, MEDIA_FILE_ROOTS);
+  if (!safePath) return null;
   try {
-    const fd = fs.openSync(filePath, 'r');
+    const fd = fs.openSync(safePath, 'r');
     try {
       const buf = Buffer.alloc(length);
       const bytesRead = fs.readSync(fd, buf, 0, length, 0);
@@ -193,8 +208,10 @@ function runFfmpeg(args: string[], timeoutMs = 45000): Promise<NodeJS.ErrnoExcep
 }
 
 function safeUnlink(filePath: string) {
+  const safePath = resolveWithinRoots(filePath, MEDIA_FILE_ROOTS);
+  if (!safePath) return;
   try {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    if (fs.existsSync(safePath)) fs.unlinkSync(safePath);
   } catch {}
 }
 
@@ -204,10 +221,12 @@ function safeUnlink(filePath: string) {
  * if the FFmpeg binary itself is missing (ENOENT).
  */
 export async function processImageUpload(
-  inputPath: string,
-  targetDir: string,
+  rawInputPath: string,
+  rawTargetDir: string,
   filenamePrefix: string
 ): Promise<ProcessedMediaResult> {
+  const inputPath = containedPath(rawInputPath, 'an upload');
+  const targetDir = containedPath(rawTargetDir, 'a destination', true);
   if (!fs.existsSync(targetDir)) {
     fs.mkdirSync(targetDir, { recursive: true });
   }
@@ -308,10 +327,12 @@ export async function processImageUpload(
  * if the FFmpeg binary itself is missing (ENOENT).
  */
 export async function processAudioUpload(
-  inputPath: string,
-  targetDir: string,
+  rawInputPath: string,
+  rawTargetDir: string,
   filenamePrefix: string
 ): Promise<ProcessedMediaResult> {
+  const inputPath = containedPath(rawInputPath, 'an upload');
+  const targetDir = containedPath(rawTargetDir, 'a destination', true);
   if (!fs.existsSync(targetDir)) {
     fs.mkdirSync(targetDir, { recursive: true });
   }
@@ -381,10 +402,12 @@ export async function processAudioUpload(
  * and deletes the original temporary upload. Falls back to the verified-magic original only when FFmpeg is absent (ENOENT).
  */
 export async function processVideoUpload(
-  inputPath: string,
-  targetDir: string,
+  rawInputPath: string,
+  rawTargetDir: string,
   filenamePrefix: string
 ): Promise<ProcessedMediaResult> {
+  const inputPath = containedPath(rawInputPath, 'an upload');
+  const targetDir = containedPath(rawTargetDir, 'a destination', true);
   if (!fs.existsSync(targetDir)) {
     fs.mkdirSync(targetDir, { recursive: true });
   }

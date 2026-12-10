@@ -5,7 +5,8 @@ import os from 'os';
 import multer from 'multer';
 import bcrypt from 'bcryptjs';
 import { authenticator } from 'otplib';
-import { execute, query, queryOne, runTransaction, uploadsDir } from '../db/connection';
+import { dataDir, execute, query, queryOne, runTransaction, uploadsDir } from '../db/connection';
+import { resolveWithinRoots, scratchAndDataRoots } from '../utils/fsGuard';
 import { authenticateToken, AuthenticatedRequest, resolveOptionalAuthUser } from '../middleware/authMiddleware';
 import { InvalidMediaError, processImageUpload, processAudioUpload, processVideoUpload } from '../services/mediaService';
 import {
@@ -30,10 +31,13 @@ import { recordActivityEvent } from '../services/activityService';
 
 const router = Router();
 
+const FILE_ROOTS = scratchAndDataRoots(uploadsDir, dataDir);
+
 function safeUnlink(filePath?: string) {
-  if (!filePath) return;
+  const safePath = resolveWithinRoots(filePath, FILE_ROOTS);
+  if (!safePath) return;
   try {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    if (fs.existsSync(safePath)) fs.unlinkSync(safePath);
   } catch {}
 }
 
@@ -1491,11 +1495,12 @@ function parseCsvLine(line: string): string[] {
 
 router.post('/import/storygraph', authenticateToken, csvUpload.single('csv'), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    if (!req.file || !fs.existsSync(req.file.path)) {
+    const csvPath = req.file ? resolveWithinRoots(req.file.path, FILE_ROOTS) : null;
+    if (!csvPath || !fs.existsSync(csvPath)) {
       return res.status(400).json({ error: 'No StoryGraph CSV file uploaded' });
     }
 
-    const fileContent = fs.readFileSync(req.file.path, 'utf8');
+    const fileContent = fs.readFileSync(csvPath, 'utf8');
 
     const lines = fileContent.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
     if (lines.length < 2) {

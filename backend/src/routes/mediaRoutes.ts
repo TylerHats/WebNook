@@ -3,7 +3,8 @@ import os from 'os';
 import path from 'path';
 import { Router, Response } from 'express';
 import multer from 'multer';
-import { query, queryOne, uploadsDir } from '../db/connection';
+import { dataDir, query, queryOne, uploadsDir } from '../db/connection';
+import { resolveWithinRoots, scratchAndDataRoots } from '../utils/fsGuard';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { getCachedSettingsSync } from '../services/settingsCache';
 import { InvalidMediaError, processAudioUpload, processImageUpload, processVideoUpload } from '../services/mediaService';
@@ -100,10 +101,13 @@ const uploadLibraryMedia = multer({
   }
 });
 
+const FILE_ROOTS = scratchAndDataRoots(uploadsDir, dataDir);
+
 function safeUnlink(filePath?: string) {
-  if (!filePath) return;
+  const safePath = resolveWithinRoots(filePath, FILE_ROOTS);
+  if (!safePath) return;
   try {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    if (fs.existsSync(safePath)) fs.unlinkSync(safePath);
   } catch {}
 }
 

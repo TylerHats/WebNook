@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import * as tar from 'tar';
-import { safePathInside } from './security';
+import { safePathInside, stripTrailingSlashes } from './security';
 
 /**
  * Hardened helpers for validating and extracting WebNook backup archives (.tar.gz).
@@ -23,7 +23,7 @@ export function isSafeTarEntry(entryPath: string, entryType: string): { ok: bool
   if (segments.includes('..')) {
     return { ok: false, cleaned: '', reason: `Path traversal entry rejected: ${entryPath}` };
   }
-  const cleaned = normalizedSlashes.replace(/^\.\//, '').replace(/\/+$/, '');
+  const cleaned = stripTrailingSlashes(normalizedSlashes.replace(/^\.\//, ''));
   if (!cleaned || cleaned === '.') {
     return { ok: true, cleaned: '' };
   }

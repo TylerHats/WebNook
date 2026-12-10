@@ -1542,7 +1542,7 @@ export const MessagesPage: React.FC = () => {
               <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>Group Avatar Icon (Upload or Image URL)</label>
               
               <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', marginBottom: '0.5rem' }}>
-                {newGroupAvatarUrl ? (
+                {newGroupAvatarUrl && isSafeUrl(newGroupAvatarUrl, true, false) ? (
                   <img src={newGroupAvatarUrl} alt="Group Avatar" style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--accent-color)' }} />
                 ) : (
                   <div style={{ width: '42px', height: '42px', borderRadius: '50%', background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1651,7 +1651,7 @@ export const MessagesPage: React.FC = () => {
               <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>Group Avatar Icon (Upload or Image URL)</label>
               
               <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', marginBottom: '0.5rem' }}>
-                {editGroupAvatarUrl ? (
+                {editGroupAvatarUrl && isSafeUrl(editGroupAvatarUrl, true, false) ? (
                   <img src={editGroupAvatarUrl} alt="Group Avatar" style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--accent-color)' }} />
                 ) : (
                   <div style={{ width: '42px', height: '42px', borderRadius: '50%', background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

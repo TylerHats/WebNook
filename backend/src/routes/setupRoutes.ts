@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { execute, queryOne, runTransaction } from '../db/connection';
 import { validatePasswordComplexity } from './authRoutes';
 import { getCurrentLegalVersion, invalidateLegalCache } from '../services/legalService';
-import { createRateLimiter, normalizeConfiguredUrl } from '../utils/security';
+import { createRateLimiter, isPlausibleEmail, normalizeConfiguredUrl } from '../utils/security';
 import { issueSessionCookie } from '../services/sessionService';
 import { refreshSettingsCache } from '../services/settingsCache';
 
@@ -121,7 +121,7 @@ router.post('/initialize', setupLimiter, async (req: Request, res: Response) => 
     }
 
     const cleanEmail = String(admin_email).trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!isPlausibleEmail(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid admin email address' });
     }
 

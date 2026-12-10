@@ -68,13 +68,26 @@ function sanitizeInlineStyle(styleValue: string): string {
 }
 
 /**
+ * Removes `<style ...>`, `</script>` etc. until none remain (a single pass can leave e.g.
+ * `<sty<style>le>` behind), then escapes any remaining `<` so the CSS can never close the
+ * surrounding <style> element. `\3c ` is the CSS escape for `<`.
+ */
+function stripHtmlTagBreakouts(value: string): string {
+  let current = value;
+  let previous: string;
+  do {
+    previous = current;
+    current = current.replace(/<\s*(?:\/\s*)?(?:style|script)[^>]*(?:>|$)/gi, '');
+  } while (current !== previous);
+  return current.replace(/</g, '\\3c ');
+}
+
+/**
  * Defense-in-depth client-side CSS sanitizer (backend already AST-sandboxes CSS via css-tree).
  */
 export function sanitizeCss(css: string | undefined | null): string {
   if (!css || typeof css !== 'string') return '';
-  let out = decodeCssEscapes(css)
-    .replace(/<\/?\s*style[^>]*>/gi, '')
-    .replace(/<\/?\s*script[^>]*>/gi, '')
+  let out = stripHtmlTagBreakouts(decodeCssEscapes(css))
     .replace(/@import\b[^;]*(;|$)/gi, '')
     .replace(/@charset\b[^;]*(;|$)/gi, '')
     .replace(/expression\s*\(/gi, '/* blocked */(')
