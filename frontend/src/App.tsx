@@ -1,5 +1,5 @@
 import React, { Component, Suspense, lazy, useState, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { BrandingProvider, useBranding } from './context/BrandingContext';
 import { RealtimeProvider } from './context/RealtimeContext';
@@ -230,7 +230,7 @@ export const App: React.FC = () => {
         <RealtimeProvider>
           <PWAProvider>
             <ToastProvider>
-              <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+              <BrowserRouter>
                 <ErrorBoundary>
                   <AppRoutes />
                 </ErrorBoundary>

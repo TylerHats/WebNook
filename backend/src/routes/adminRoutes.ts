@@ -597,6 +597,11 @@ interface UpdateJobState {
   finishedAt?: string;
 }
 
+// npm install/build can take several minutes on small ARM hosts, especially on the first
+// in-container update (the runtime image ships production dependencies only, so dev tooling
+// such as TypeScript and Vite is installed on demand by `npm run setup`).
+const UPDATE_NPM_TIMEOUT_MS = 15 * 60 * 1000;
+
 let updateState: UpdateJobState = {
   status: 'idle',
   step: 'idle',
@@ -854,11 +859,11 @@ router.post('/update/apply', (req: AuthenticatedRequest, res: Response) => {
       updateState.step = 'npm_setup';
       appendUpdateLog('Installing dependencies (npm run setup)...');
       const buildEnv = { ...process.env, NODE_ENV: 'development' };
-      await execFilePromise('npm', ['run', 'setup'], repoPath, 180000, buildEnv);
+      await execFilePromise('npm', ['run', 'setup'], repoPath, UPDATE_NPM_TIMEOUT_MS, buildEnv);
 
       updateState.step = 'npm_build';
       appendUpdateLog('Rebuilding frontend and backend (npm run build)...');
-      await execFilePromise('npm', ['run', 'build'], repoPath, 180000, buildEnv);
+      await execFilePromise('npm', ['run', 'build'], repoPath, UPDATE_NPM_TIMEOUT_MS, buildEnv);
 
       updateState.step = 'migrations';
       appendUpdateLog('Running database migrations...');
@@ -891,9 +896,10 @@ router.post('/update/apply', (req: AuthenticatedRequest, res: Response) => {
         try {
           appendUpdateLog(`Rolling back git checkout to ${previousSha.slice(0, 7)}...`);
           await execFilePromise('git', ['reset', '--hard', previousSha], repoPath, 30000);
-          appendUpdateLog('Rebuilding previous commit after rollback (npm run build)...');
+          appendUpdateLog('Reinstalling dependencies and rebuilding previous commit after rollback...');
           const buildEnv = { ...process.env, NODE_ENV: 'development' };
-          await execFilePromise('npm', ['run', 'build'], repoPath, 180000, buildEnv);
+          await execFilePromise('npm', ['run', 'setup'], repoPath, UPDATE_NPM_TIMEOUT_MS, buildEnv);
+          await execFilePromise('npm', ['run', 'build'], repoPath, UPDATE_NPM_TIMEOUT_MS, buildEnv);
           appendUpdateLog('Rollback rebuild completed.');
         } catch (rollbackErr: any) {
           appendUpdateLog(`CRITICAL rollback failure: ${rollbackErr?.message || rollbackErr}`);
