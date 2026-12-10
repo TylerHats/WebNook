@@ -8,8 +8,16 @@ echo "===================================================="
 
 # Check for Node.js
 if ! command -v node &> /dev/null; then
-    echo "❌ Node.js is not installed. Please install Node.js (v18+) and retry."
+    echo "❌ Node.js is not installed. Please install Node.js (v22 LTS or newer) and retry."
     exit 1
+fi
+
+NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]")
+if [ "$NODE_MAJOR" -lt 20 ]; then
+    echo "❌ Node.js $(node -v) is too old. WebNook requires Node.js v22 LTS or newer."
+    exit 1
+elif [ "$NODE_MAJOR" -lt 22 ]; then
+    echo "⚠️  Node.js $(node -v) is end-of-life. WebNook now targets Node.js v22 LTS or newer; please upgrade."
 fi
 
 echo "📦 Installing root, backend, and frontend dependencies..."

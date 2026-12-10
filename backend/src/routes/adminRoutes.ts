@@ -14,6 +14,7 @@ import { runMigrations } from '../db/migrations';
 import { sendIntegrationErrorEmail, sendAccountDisabledEmail, sendPasswordResetEmail, sendStyledEmail } from '../services/emailService';
 import { validatePasswordComplexity } from './authRoutes';
 import { getEffectiveBaseUrl, getEmailLinkBaseUrl, safePathInside } from '../utils/security';
+import { validateAndExtractTarSafe } from '../utils/backupArchive';
 import { invalidateLegalCache } from '../services/legalService';
 import { clearEnsuredUsersCache } from './messageRoutes';
 import { createNotification } from './notificationRoutes';
@@ -1086,127 +1087,6 @@ const restoreUpload = multer({
   dest: path.join(os.tmpdir(), 'webnook-restore'),
   limits: { fileSize: 512 * 1024 * 1024 }
 });
-
-const ALLOWED_BACKUP_ENTRY_RE = /^(webnook\.db|backup_metadata\.json|branding(\/.*)?|uploads(\/.*)?)$/;
-const MAX_TAR_ENTRIES = 50000;
-const MAX_TAR_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
-
-function isSafeTarEntry(entryPath: string, entryType: string): { ok: boolean; cleaned: string; reason?: string } {
-  if (entryType !== 'File' && entryType !== 'OldFile' && entryType !== 'Directory') {
-    return { ok: false, cleaned: '', reason: `Disallowed entry type '${entryType}' (${entryPath})` };
-  }
-  if (!entryPath || entryPath.includes('\0') || entryPath.startsWith('/') || entryPath.startsWith('\\') || /^[A-Za-z]:/.test(entryPath)) {
-    return { ok: false, cleaned: '', reason: `Unsafe path entry: ${entryPath}` };
-  }
-  const normalizedSlashes = entryPath.replace(/\\/g, '/');
-  const segments = normalizedSlashes.split('/');
-  if (segments.includes('..')) {
-    return { ok: false, cleaned: '', reason: `Path traversal entry rejected: ${entryPath}` };
-  }
-  const cleaned = normalizedSlashes.replace(/^\.\//, '').replace(/\/+$/, '');
-  if (!cleaned || cleaned === '.') {
-    return { ok: true, cleaned: '' };
-  }
-  if (!ALLOWED_BACKUP_ENTRY_RE.test(cleaned)) {
-    return { ok: false, cleaned: '', reason: `Unexpected entry outside backup scope: ${entryPath}` };
-  }
-  return { ok: true, cleaned };
-}
-
-function assertNoSymlinksRecursive(dir: string, rootDir: string) {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const e of entries) {
-    const full = path.join(dir, e.name);
-    const lstat = fs.lstatSync(full);
-    if (lstat.isSymbolicLink()) {
-      throw new Error(`Extracted archive contained disallowed symlink: ${e.name}`);
-    }
-    const rel = path.relative(rootDir, full);
-    if (!safePathInside(rootDir, rel)) {
-      throw new Error(`Extracted entry escaped staging root: ${rel}`);
-    }
-    if (lstat.isDirectory()) {
-      assertNoSymlinksRecursive(full, rootDir);
-    }
-  }
-}
-
-async function validateAndExtractTarSafe(archivePath: string, unpackDir: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    let entryCount = 0;
-    let totalBytes = 0;
-    let settled = false;
-
-    const rs = fs.createReadStream(archivePath);
-    const parser = new tar.Parser({ strict: true });
-
-    const abortStream = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      rs.unpipe(parser);
-      if (!rs.destroyed) rs.destroy();
-      try {
-        (parser as any).abort(err);
-      } catch {}
-      reject(err);
-    };
-
-    rs.on('error', abortStream);
-    parser.on('error', abortStream);
-
-    parser.on('entry', (entry: any) => {
-      if (settled) {
-        entry.resume();
-        return;
-      }
-      entryCount++;
-      if (entryCount > MAX_TAR_ENTRIES) {
-        entry.resume();
-        abortStream(new Error('Backup archive exceeds maximum allowed file count'));
-        return;
-      }
-      totalBytes += entry.size || 0;
-      if (totalBytes > MAX_TAR_TOTAL_BYTES) {
-        entry.resume();
-        abortStream(new Error('Backup archive exceeds maximum uncompressed size limit'));
-        return;
-      }
-      const check = isSafeTarEntry(entry.path, String(entry.type || ''));
-      if (!check.ok) {
-        entry.resume();
-        abortStream(new Error(check.reason || 'Unsafe tar archive entry'));
-        return;
-      }
-      entry.resume();
-    });
-
-    parser.on('end', () => {
-      if (!settled) {
-        settled = true;
-        resolve();
-      }
-    });
-
-    rs.pipe(parser);
-  });
-
-  await tar.extract({
-    file: archivePath,
-    cwd: unpackDir,
-    preserveOwner: false,
-    preservePaths: false,
-    unlink: true,
-    strict: true,
-    filter: (entryPath, entry) => {
-      if (entry && 'type' in entry && entry.type) {
-        return isSafeTarEntry(entryPath, String(entry.type)).ok;
-      }
-      return true;
-    }
-  });
-
-  assertNoSymlinksRecursive(unpackDir, unpackDir);
-}
 
 function copySafeTree(srcDir: string, destDir: string) {
   if (!fs.existsSync(srcDir)) return;
