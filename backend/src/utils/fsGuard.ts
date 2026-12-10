@@ -17,8 +17,11 @@ export function resolveWithinRoots(
   const resolved = path.resolve(candidate);
   for (const root of roots) {
     const base = path.resolve(root);
-    if (resolved.startsWith(base + path.sep) || (opts.allowRoot && resolved === base)) {
+    if (resolved.startsWith(base + path.sep)) {
       return resolved;
+    }
+    if (opts.allowRoot && resolved === base) {
+      return base;
     }
   }
   return null;
