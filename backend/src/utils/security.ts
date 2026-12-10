@@ -83,7 +83,7 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function normalizeConfiguredUrl(raw?: string): string | null {
+export function normalizeConfiguredUrl(raw?: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return null;
@@ -99,8 +99,13 @@ function normalizeConfiguredUrl(raw?: string): string | null {
 }
 
 /**
- * Resolves the external base URL from an explicit site_url setting first,
- * then reverse-proxy/request headers, with safe sanitization.
+ * Resolves the external base URL from an explicit site_url setting first, then the
+ * ORIGIN environment variable, and finally (display-only) the request's Host header.
+ *
+ * SECURITY: the Host-header fallback is attacker-controllable. Only use this for
+ * non-sensitive, display-only purposes (legal pages, WebAuthn RP ID hints that the
+ * browser re-validates). Never use it to build links that carry secrets such as
+ * password-reset or email-verification tokens; use getEmailLinkBaseUrl() instead.
  */
 export function getBaseUrl(req?: Request, configuredSiteUrl?: string): string {
   const configured = normalizeConfiguredUrl(configuredSiteUrl) || normalizeConfiguredUrl(process.env.ORIGIN);
@@ -109,8 +114,7 @@ export function getBaseUrl(req?: Request, configuredSiteUrl?: string): string {
   }
 
   if (req) {
-    const rawProto = String(req.protocol || 'http').trim().toLowerCase();
-    const proto = rawProto === 'https' ? 'https' : 'http';
+    const proto = isHttpsRequest(req) ? 'https' : 'http';
 
     const rawHost = String(req.get('host') || req.headers.host || '')
       .split(',')[0]
@@ -123,20 +127,69 @@ export function getBaseUrl(req?: Request, configuredSiteUrl?: string): string {
   return `http://localhost:${process.env.PORT || 4000}`;
 }
 
-export async function getEffectiveBaseUrl(req?: Request): Promise<string> {
+async function loadConfiguredSiteUrl(): Promise<string | undefined> {
   if (isSettingsCacheLoaded()) {
-    return getBaseUrl(req, getCachedSiteUrl());
+    return getCachedSiteUrl();
   }
   const cached = getCachedSiteUrl();
   if (cached) {
-    return getBaseUrl(req, cached);
+    return cached;
   }
   try {
     const row = await queryOne<{ value: string }>('SELECT value FROM system_settings WHERE key = "site_url"');
-    return getBaseUrl(req, row?.value);
+    return row?.value;
   } catch {
-    return getBaseUrl(req);
+    return undefined;
   }
+}
+
+export async function getEffectiveBaseUrl(req?: Request): Promise<string> {
+  return getBaseUrl(req, await loadConfiguredSiteUrl());
+}
+
+/**
+ * Returns the administrator-configured public URL (Admin → Settings → Public Site URL,
+ * falling back to the ORIGIN environment variable), or null when neither is set.
+ * Never consults request headers.
+ */
+export function resolveTrustedBaseUrl(configuredSiteUrl?: string): string | null {
+  return normalizeConfiguredUrl(configuredSiteUrl) || normalizeConfiguredUrl(process.env.ORIGIN);
+}
+
+let warnedMissingEmailBaseUrl = false;
+
+/**
+ * Base URL for links embedded in outgoing emails (password reset, email verification,
+ * notification buttons). Only trusted, administrator-configured values are used:
+ *   1. the Public Site URL setting (site_url), then
+ *   2. the ORIGIN environment variable.
+ * Outside production, http://localhost:PORT is used as a developer convenience.
+ * In production with neither configured, this returns null and callers must refuse to
+ * send token-bearing links. The request Host header is never trusted here, because an
+ * attacker could otherwise get password-reset tokens delivered to a domain they control.
+ */
+export async function getEmailLinkBaseUrl(): Promise<string | null> {
+  const trusted = resolveTrustedBaseUrl(await loadConfiguredSiteUrl());
+  if (trusted) {
+    return trusted;
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    return `http://localhost:${process.env.PORT || 4000}`;
+  }
+  if (!warnedMissingEmailBaseUrl) {
+    warnedMissingEmailBaseUrl = true;
+    console.warn(
+      '[WebNook] WARNING: No public site URL is configured. Password-reset and email-verification ' +
+        'links will NOT be sent. Set "Public Site URL" in Admin Dashboard → Settings, or set the ' +
+        'ORIGIN environment variable (e.g. ORIGIN=https://nook.example.com).'
+    );
+  }
+  return null;
+}
+
+/** Test-only helper to reset the one-time warning flag. */
+export function __resetEmailBaseUrlWarningForTests(): void {
+  warnedMissingEmailBaseUrl = false;
 }
 
 /**

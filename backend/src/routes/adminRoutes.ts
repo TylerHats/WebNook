@@ -13,7 +13,7 @@ import { authenticateToken, requireAdmin, AuthenticatedRequest } from '../middle
 import { runMigrations } from '../db/migrations';
 import { sendIntegrationErrorEmail, sendAccountDisabledEmail, sendPasswordResetEmail, sendStyledEmail } from '../services/emailService';
 import { validatePasswordComplexity } from './authRoutes';
-import { getEffectiveBaseUrl, safePathInside } from '../utils/security';
+import { getEffectiveBaseUrl, getEmailLinkBaseUrl, safePathInside } from '../utils/security';
 import { invalidateLegalCache } from '../services/legalService';
 import { clearEnsuredUsersCache } from './messageRoutes';
 import { createNotification } from './notificationRoutes';
@@ -279,13 +279,20 @@ router.put('/users/:id/password', async (req: AuthenticatedRequest, res: Respons
         expiresAt
       ]);
 
-      const baseUrl = await getEffectiveBaseUrl(req);
-      const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
-      const sent = await sendPasswordResetEmail(targetUser.email, targetUser.username, resetToken, baseUrl);
+      // Emailed links only ever use the configured Public Site URL / ORIGIN. The manual
+      // link shown back to the (authenticated) admin may fall back to the admin's own origin.
+      const emailBaseUrl = await getEmailLinkBaseUrl();
+      const displayBaseUrl = emailBaseUrl || (await getEffectiveBaseUrl(req));
+      const resetUrl = `${displayBaseUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
+      const sent = emailBaseUrl
+        ? await sendPasswordResetEmail(targetUser.email, targetUser.username, resetToken, emailBaseUrl)
+        : false;
       return res.json({
         message: sent
           ? `Password reset email sent to ${targetUser.email}`
-          : `SMTP not configured. Share this reset link manually: ${resetUrl}`,
+          : emailBaseUrl
+            ? `SMTP not configured. Share this reset link manually: ${resetUrl}`
+            : `Public Site URL is not configured, so no email was sent. Share this reset link manually: ${resetUrl}`,
         reset_url: resetUrl,
         reset_token: resetToken
       });

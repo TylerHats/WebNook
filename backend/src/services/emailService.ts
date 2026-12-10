@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 import { query } from '../db/connection';
-import { escapeHtml, getEffectiveBaseUrl, isSafeUrl } from '../utils/security';
+import { escapeHtml, getEmailLinkBaseUrl, isSafeUrl } from '../utils/security';
 
 interface EmailOptions {
   to: string;
@@ -34,16 +35,17 @@ async function resolveEmailUrl(url?: string): Promise<string | undefined> {
   const trimmed = url.trim();
   if (!trimmed) return undefined;
   if (trimmed.startsWith('/')) {
-    const baseUrl = await getEffectiveBaseUrl();
+    const baseUrl = await getEmailLinkBaseUrl();
+    if (!baseUrl) return undefined;
     return `${baseUrl}${trimmed}`;
   }
   return isSafeUrl(trimmed, false, false) ? trimmed : undefined;
 }
 
-let cachedTransporter: nodemailer.Transporter | null = null;
+let cachedTransporter: Transporter | null = null;
 let cachedTransporterKey = '';
 
-function getPooledTransporter(config: Record<string, string>): nodemailer.Transporter {
+function getPooledTransporter(config: Record<string, string>): Transporter {
   const port = parseInt(config.smtp_port, 10) || 587;
   const isSecure = config.smtp_secure === 'true' || port === 465;
   const key = JSON.stringify([
@@ -211,7 +213,12 @@ export async function sendAccountDisabledEmail(email: string, username: string, 
 }
 
 export async function sendPasswordResetEmail(email: string, username: string, resetToken: string, baseUrl?: string): Promise<boolean> {
-  const resolvedBase = baseUrl || (await getEffectiveBaseUrl());
+  // Only trusted, administrator-configured URLs (site_url / ORIGIN) may carry tokens.
+  const resolvedBase = baseUrl || (await getEmailLinkBaseUrl());
+  if (!resolvedBase) {
+    console.warn('[WebNook] Not sending password reset email: public site URL is not configured.');
+    return false;
+  }
   const cleanBase = resolvedBase.replace(/\/+$/, '');
   const resetUrl = `${cleanBase}/reset-password?token=${encodeURIComponent(resetToken)}`;
   const safeUsername = escapeHtml(username);
@@ -232,7 +239,12 @@ export async function sendPasswordResetEmail(email: string, username: string, re
 }
 
 export async function sendEmailVerificationEmail(email: string, username: string, token: string, baseUrl?: string): Promise<boolean> {
-  const resolvedBase = baseUrl || (await getEffectiveBaseUrl());
+  // Only trusted, administrator-configured URLs (site_url / ORIGIN) may carry tokens.
+  const resolvedBase = baseUrl || (await getEmailLinkBaseUrl());
+  if (!resolvedBase) {
+    console.warn('[WebNook] Not sending email verification email: public site URL is not configured.');
+    return false;
+  }
   const cleanBase = resolvedBase.replace(/\/+$/, '');
   const verifyUrl = `${cleanBase}/verify-email?token=${encodeURIComponent(token)}`;
   const safeUsername = escapeHtml(username);
