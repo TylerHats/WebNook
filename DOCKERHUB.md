@@ -36,11 +36,23 @@ services:
     environment:
       - PORT=4000
       - NODE_ENV=production
-      # Optional: Auto-generates and persists a secure 64-byte secret in /app/backend/data/.jwt_secret if omitted
+      # ---------------------------------------------------------------------------------
+      # IMPORTANT: Public URL of this instance (the address people type in their browser).
+      # Used for password-reset & email-verification links, CORS, and Passkeys.
+      # WebNook never builds email links from the request Host header, so if neither ORIGIN
+      # nor Admin -> Config -> "Public Site URL" is set, reset/verification emails are NOT sent.
+      # (The setup wizard fills "Public Site URL" automatically on new installs.)
+      # - ORIGIN=https://nook.example.com
+      # ---------------------------------------------------------------------------------
+      # Set ONLY when WebNook runs behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare
+      # Tunnel...): the number of proxy hops, or the proxy's IP/CIDR (e.g. 172.16.0.0/12).
+      # Leave unset when port 4000 is exposed directly, otherwise clients can spoof their IP
+      # via X-Forwarded-For and bypass rate limits.
+      # - TRUST_PROXY=1
+      # Passkey Relying Party ID (domain without port); defaults to the ORIGIN / Public Site URL host
+      # - RP_ID=nook.example.com
+      # Optional: WebNook auto-generates and persists a secure 64-byte secret in /app/backend/data/.jwt_secret if omitted
       # - JWT_SECRET=replace_with_strong_64_char_random_secret
-      # Uncomment and set to your public domain/origin when deploying behind HTTPS/reverse proxy (required for Passkeys & strict CORS):
-      # - RP_ID=localhost
-      # - ORIGIN=http://localhost:4000
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -88,12 +100,16 @@ Database migrations run automatically (`schema_migrations`). Existing users upgr
 | :--- | :--- | :--- |
 | `PORT` | `4000` | Port the HTTP/HTTPS server listens on. |
 | `NODE_ENV` | `production` | Node runtime mode. |
+| `ORIGIN` | *(Recommended)* | Canonical public URL (e.g. `https://nook.example.com`). Used for CORS/CSRF, Passkeys, and password-reset / verification email links. If neither `ORIGIN` nor **Admin → Config → Public Site URL** is set, those emails are not sent. |
+| `TRUST_PROXY` | *(unset = off)* | Set only behind a reverse proxy: number of proxy hops (`1`) or proxy IPs/CIDRs. Leave unset when port 4000 is exposed directly so clients cannot spoof `X-Forwarded-For` to bypass rate limits. |
+| `RP_ID` | Host of `ORIGIN` | WebAuthn Relying Party domain (e.g., `nook.example.com`). |
 | `JWT_SECRET` | *(Auto-generated)* | Secret key for signing auth tokens. If omitted, a random 64-byte hex key is persisted in `DATA_DIR/.jwt_secret`. |
 | `DATA_DIR` | `/app/backend/data` | Persistent directory storing `webnook.db`, `.jwt_secret`, branding, and backups. |
-| `ORIGIN` | *(Optional)* | Explicit canonical frontend origin allowed by CORS & WebAuthn. |
-| `RP_ID` | *(Optional)* | WebAuthn Relying Party domain (e.g., `nook.example.com`). |
-| `SSL_CERT` | *(Optional)* | Absolute path to SSL Certificate `.pem` for native HTTPS. |
-| `SSL_KEY` | *(Optional)* | Absolute path to SSL Private Key `.pem` for native HTTPS. |
+| `UPLOADS_DIR` | `/app/backend/uploads` | Persistent directory storing user uploads (avatars, banners, stickers, audio/video). |
+| `SSL_CERT` | `DATA_DIR/cert.pem` | Absolute path to SSL Certificate `.pem` for native HTTPS. |
+| `SSL_KEY` | `DATA_DIR/key.pem` | Absolute path to SSL Private Key `.pem` for native HTTPS. |
+| `FFMPEG_PATH` | `/usr/bin/ffmpeg` | Custom path to the `ffmpeg` binary. |
+| `GIT_COMMIT_HASH` | *(Optional)* | Commit shown in **Admin → Updates** when `.git` metadata is unavailable. |
 
 ---
 

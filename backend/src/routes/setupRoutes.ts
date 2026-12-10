@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { execute, queryOne, runTransaction } from '../db/connection';
 import { validatePasswordComplexity } from './authRoutes';
 import { getCurrentLegalVersion, invalidateLegalCache } from '../services/legalService';
-import { createRateLimiter } from '../utils/security';
+import { createRateLimiter, normalizeConfiguredUrl } from '../utils/security';
 import { issueSessionCookie } from '../services/sessionService';
 import { refreshSettingsCache } from '../services/settingsCache';
 
@@ -165,8 +165,11 @@ router.post('/initialize', setupLimiter, async (req: Request, res: Response) => 
       if (steam_api_key) {
         await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['steam_api_key', steam_api_key]);
       }
-      if (site_url) {
-        await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['site_url', String(site_url).trim()]);
+      // The wizard seeds site_url from the admin's browser origin. An explicit ORIGIN env var
+      // takes precedence so a setup done over a LAN address doesn't override the public domain.
+      const normalizedSiteUrl = normalizeConfiguredUrl(site_url ? String(site_url) : undefined);
+      if (normalizedSiteUrl && !normalizeConfiguredUrl(process.env.ORIGIN)) {
+        await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['site_url', normalizedSiteUrl]);
       }
       if (legal_operator_name) {
         await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['legal_operator_name', String(legal_operator_name).trim()]);

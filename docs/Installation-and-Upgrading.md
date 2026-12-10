@@ -15,11 +15,23 @@ services:
     environment:
       - PORT=4000
       - NODE_ENV=production
-      # Optional: Auto-generates & persists in /app/backend/data/.jwt_secret if omitted
+      # ---------------------------------------------------------------------------------
+      # IMPORTANT: Public URL of this instance (the address people type in their browser).
+      # Used for password-reset & email-verification links, CORS, and Passkeys.
+      # WebNook never builds email links from the request Host header, so if neither ORIGIN
+      # nor Admin -> Config -> "Public Site URL" is set, reset/verification emails are NOT sent.
+      # (The setup wizard fills "Public Site URL" automatically on new installs.)
+      # - ORIGIN=https://nook.example.com
+      # ---------------------------------------------------------------------------------
+      # Set ONLY when WebNook runs behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare
+      # Tunnel...): the number of proxy hops, or the proxy's IP/CIDR (e.g. 172.16.0.0/12).
+      # Leave unset when port 4000 is exposed directly, otherwise clients can spoof their IP
+      # via X-Forwarded-For and bypass rate limits.
+      # - TRUST_PROXY=1
+      # Passkey Relying Party ID (domain without port); defaults to the ORIGIN / Public Site URL host
+      # - RP_ID=nook.example.com
+      # Optional: WebNook auto-generates and persists a secure 64-byte secret in /app/backend/data/.jwt_secret if omitted
       # - JWT_SECRET=replace_with_strong_64_char_random_secret
-      # Uncomment and set to your public domain/origin when deploying behind HTTPS/reverse proxy (required for Passkeys & strict CORS):
-      # - ORIGIN=http://localhost:4000
-      # - RP_ID=localhost
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -99,7 +111,7 @@ server {
 ## Bare-Metal / Linux Local Install
 
 Requirements:
-- **Node.js 18+** and **npm**
+- **Node.js 22 LTS or newer** and **npm** (Node.js 18 and 20 are end-of-life; current dependencies such as `tar` 8 require Node.js 22)
 - **ffmpeg** recommended on `PATH` for quality-82 WebP image optimization, H.264/AAC MP4 video transcoding + WebP poster generation, and 44.1 kHz MP3 audio transcoding (if omitted, validated uploads fall back cleanly when `ffmpeg` is absent).
 
 ```bash
@@ -116,11 +128,23 @@ npm start
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `PORT` | `4000` | HTTP/HTTPS listener port |
-| `NODE_ENV` | `production` | Express runtime mode |
-| `DATA_DIR` | `/app/backend/data` (in container) | Path storing `webnook.db`, `.jwt_secret`, `branding/`, and `backups/` |
+| `NODE_ENV` | `production` | Express runtime mode. Outside `production`, email links fall back to `http://localhost:PORT` when no public URL is configured |
+| `ORIGIN` | *(Recommended)* | Canonical public URL, e.g. `https://nook.example.com`. Allowed CORS/CSRF origin, default Passkey origin, and fallback base for **email links** when **Admin → Config → Public Site URL** is empty. With neither set, password-reset and verification emails are **not sent** (production) |
+| `TRUST_PROXY` | *(unset = off)* | Reverse-proxy trust for `X-Forwarded-For` / client IP. `1`/`2`… = number of proxy hops; or a comma list of proxy IPs/CIDRs or `loopback`, `uniquelocal`; `true` trusts every hop (not recommended). Leave unset when the port is exposed directly |
+| `RP_ID` | Host of `ORIGIN` / Public Site URL | WebAuthn Passkey Relying Party ID (domain name without port) |
+| `DATA_DIR` | `backend/data` (`/app/backend/data` in container) | Path storing `webnook.db`, `.jwt_secret`, `branding/`, and `backups/` |
+| `UPLOADS_DIR` | `backend/uploads` (`/app/backend/uploads` in container) | Path storing user uploads (avatars, banners, stickers, audio/video, media library) |
 | `JWT_SECRET` | Auto-generated in `DATA_DIR/.jwt_secret` | HMAC signing secret for auth JWTs |
-| `ORIGIN` | *(Optional)* | Explicit allowed external origin for CORS |
-| `RP_ID` | *(Optional)* | WebAuthn Passkey Relying Party ID (domain name without port) |
 | `FFMPEG_PATH` | `/usr/bin/ffmpeg` or `ffmpeg` | Custom path to `ffmpeg` binary |
-| `SSL_CERT` / `SSL_KEY` | *(Optional)* | TLS certificate & private key paths for direct HTTPS mode |
+| `SSL_CERT` / `SSL_KEY` | `DATA_DIR/cert.pem` / `DATA_DIR/key.pem` | TLS certificate & private key paths for direct HTTPS mode (HTTPS is enabled when both files exist) |
+| `GIT_COMMIT_HASH` | *(Optional)* | Commit shown by **Admin → Updates** when the runtime has no usable `.git` metadata (e.g. custom image builds); otherwise read via `git rev-parse` |
 
+### Reverse proxy checklist
+
+1. Set `ORIGIN=https://your.domain` (or **Admin → Config → Public Site URL**).
+2. Set `TRUST_PROXY` to your hop count (usually `1`) or your proxy's address range.
+3. Forward `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto` from the proxy (see the Nginx example above).
+4. Avoid also publishing port 4000 to the internet; bind it to `127.0.0.1:4000:4000` or an internal Docker network.
+
+> [!NOTE]
+> Upgrading from v3.7.2 or earlier: `trust proxy` used to be hard-coded to `1`. If you run behind a reverse proxy, add `TRUST_PROXY=1`; otherwise all visitors share the proxy's IP for rate limiting (WebNook logs a one-time hint when it sees an ignored `X-Forwarded-For` header). If you relied on the `Host` header for email links, set `ORIGIN` or the Public Site URL.

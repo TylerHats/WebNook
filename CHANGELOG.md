@@ -2,6 +2,25 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [Unreleased]
+
+### Security
+- **Password-reset poisoning fix (`security.ts`, `authRoutes.ts`, `adminRoutes.ts`, `emailService.ts`):** Password-reset, email-verification, and notification email links are now built only from **Admin → Config → Public Site URL** or the `ORIGIN` environment variable, never from the request `Host` header. In production with neither configured, WebNook logs a startup warning and refuses to send token-bearing emails (forgot-password / resend-verification return `503` with guidance). The setup wizard now seeds Public Site URL from the admin's browser origin (unless `ORIGIN` is set).
+- **Configurable reverse-proxy trust (`server.ts`, `proxyConfig.ts`):** `trust proxy` is no longer hard-coded to `1`. New `TRUST_PROXY` env var (unset = off; hop count, IP/CIDR list, or `true`). Prevents clients that reach the published port directly from spoofing `X-Forwarded-For` to bypass per-IP rate limits. **Behind a reverse proxy, add `TRUST_PROXY=1`.**
+- **Dependency updates:** `sanitize-html` 2.18.2, `express` 4.22.3 (`proxy-addr` 2.0.8, `body-parser` 1.20.9, `qs` 6.16.3), `multer` 2.5.0, `nodemailer` 10.6.6, `tar` 8.1.7 (also forced for `sqlite3`/`node-gyp` via `overrides`), `sqlite3` 6.0.1, `vite` 7.3.8, plus non-breaking transitive fixes (`nanoid`, `source-map-js`, `brace-expansion`).
+- **Docker image:** Base moved from end-of-life `node:20-alpine` to `node:22-alpine`, `apk upgrade` applied at build, bundled npm upgraded to 11, and global `typescript`/`vite` pinned to the project majors.
+
+### Changed
+- Node.js 22 LTS is now the supported baseline for bare-metal installs (`install.sh` warns on Node 20 and refuses older versions).
+- Backup archive validation moved to `utils/backupArchive.ts` and ported to the `tar` v8 API.
+
+### Added
+- Backend test suite (`npm test` in `backend/`): unit tests plus an end-to-end suite that boots the server with a fake SMTP server to cover the security fixes, multer uploads, nodemailer delivery, and tar backup/restore.
+- `.github/dependabot.yml` for npm (root, backend, frontend), Docker, and GitHub Actions with grouped minor/patch updates.
+- Documentation for `ORIGIN`, `TRUST_PROXY`, `UPLOADS_DIR`, `GIT_COMMIT_HASH`, `FFMPEG_PATH`, and SSL defaults.
+
+---
+
 ## [3.7.2] - 2026-12-09
 
 ### Transactional Email Branding
