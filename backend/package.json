@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/server.js",
-    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "dev": "tsx watch src/server.ts",
     "test": "npm run build && node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
@@ -36,7 +36,7 @@
     "@types/qrcode": "^1.5.5",
     "@types/sanitize-html": "^2.16.2",
     "@types/sqlite3": "^3.1.11",
-    "ts-node-dev": "^2.0.0",
+    "tsx": "^4.23.15",
     "typescript": "^5.4.5"
   },
   "overrides": {
