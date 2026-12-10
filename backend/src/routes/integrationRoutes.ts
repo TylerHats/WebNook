@@ -307,7 +307,7 @@ async function resolveSteamHandle(input: string, apiKey?: string): Promise<{ ste
   // Stage 1: Official Steam Web API ResolveVanityURL (if API key is configured)
   if (apiKey) {
     try {
-      const vanityRes = await fetchJson(`https://api.steampowered.com/ISteamUser/ResolveVanityURL/v0001/?key=${apiKey}&vanityurl=${encodeURIComponent(clean)}`);
+      const vanityRes = await fetchJson(`https://api.steampowered.com/ISteamUser/ResolveVanityURL/v0001/?key=${encodeURIComponent(apiKey)}&vanityurl=${encodeURIComponent(clean)}`);
       if (vanityRes?.response?.success === 1 && vanityRes.response.steamid) {
         return { steamId64: vanityRes.response.steamid, vanity: clean };
       }
@@ -388,7 +388,7 @@ async function resolveSteamHandle(input: string, apiKey?: string): Promise<{ ste
       const foundVanity = vanityMatch[1];
       if (apiKey) {
         try {
-          const vanityRes = await fetchJson(`https://api.steampowered.com/ISteamUser/ResolveVanityURL/v0001/?key=${apiKey}&vanityurl=${encodeURIComponent(foundVanity)}`);
+          const vanityRes = await fetchJson(`https://api.steampowered.com/ISteamUser/ResolveVanityURL/v0001/?key=${encodeURIComponent(apiKey)}&vanityurl=${encodeURIComponent(foundVanity)}`);
           if (vanityRes?.response?.success === 1 && vanityRes.response.steamid) {
             return { steamId64: vanityRes.response.steamid, vanity: foundVanity };
           }
@@ -461,9 +461,9 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
     if (apiKey) {
       try {
         if (targetSteamId64) {
-          const playerRes = await fetchJson(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${apiKey}&steamids=${targetSteamId64}`);
-          const recentRes = await fetchJson(`https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v0001/?key=${apiKey}&steamid=${targetSteamId64}&format=json`).catch(() => ({}));
-          const ownedRes = await fetchJson(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?key=${apiKey}&steamid=${targetSteamId64}&include_appinfo=true&include_played_free_games=true&format=json`).catch(() => ({}));
+          const playerRes = await fetchJson(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=${encodeURIComponent(apiKey)}&steamids=${encodeURIComponent(targetSteamId64)}`);
+          const recentRes = await fetchJson(`https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v0001/?key=${encodeURIComponent(apiKey)}&steamid=${encodeURIComponent(targetSteamId64)}&format=json`).catch(() => ({}));
+          const ownedRes = await fetchJson(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?key=${encodeURIComponent(apiKey)}&steamid=${encodeURIComponent(targetSteamId64)}&include_appinfo=true&include_played_free_games=true&format=json`).catch(() => ({}));
 
           const player = playerRes?.response?.players?.[0];
           const recentGamesRaw = recentRes.response?.games || [];
@@ -516,7 +516,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
           if (topGamesSorted.length === 0) {
             try {
               const htmlUrl = targetSteamId64
-                ? `https://steamcommunity.com/profiles/${targetSteamId64}/`
+                ? `https://steamcommunity.com/profiles/${encodeURIComponent(targetSteamId64)}/`
                 : `https://steamcommunity.com/id/${encodeURIComponent(parsedInput.value)}/`;
               const profileHtml = await fetchText(htmlUrl);
 
@@ -586,7 +586,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
               player: {
                 personaName: player.personaname,
                 avatar: player.avatarfull || player.avatarmedium || player.avatar || '/branding/default_avatar.svg',
-                profileUrl: player.profileurl || `https://steamcommunity.com/profiles/${targetSteamId64}`,
+                profileUrl: player.profileurl || `https://steamcommunity.com/profiles/${encodeURIComponent(targetSteamId64)}`,
                 personaState: player.personastate ?? 0,
                 inGameTitle: player.gameextrainfo || '',
                 isPrivateGames,
@@ -615,7 +615,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
     try {
       let activeLookupId = targetSteamId64 || parsedInput.value;
       let xmlUrl = targetSteamId64 || /^\d{17}$/.test(activeLookupId)
-        ? `https://steamcommunity.com/profiles/${activeLookupId}/?xml=1`
+        ? `https://steamcommunity.com/profiles/${encodeURIComponent(activeLookupId)}/?xml=1`
         : `https://steamcommunity.com/id/${encodeURIComponent(activeLookupId)}/?xml=1`;
 
       let xmlText = '';
@@ -701,7 +701,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
       if (games.length < 3) {
         try {
           const profileHtmlUrl = resolvedSteamId64
-            ? `https://steamcommunity.com/profiles/${resolvedSteamId64}/`
+            ? `https://steamcommunity.com/profiles/${encodeURIComponent(resolvedSteamId64)}/`
             : `https://steamcommunity.com/id/${encodeURIComponent(parsedInput.value)}/`;
 
           const profileHtml = await fetchText(profileHtmlUrl);
@@ -747,7 +747,7 @@ router.get('/steam/:steamInput', async (req: Request, res: Response) => {
         .slice(0, 20);
 
       const profileUrl = resolvedSteamId64
-        ? `https://steamcommunity.com/profiles/${resolvedSteamId64}`
+        ? `https://steamcommunity.com/profiles/${encodeURIComponent(resolvedSteamId64)}`
         : `https://steamcommunity.com/id/${encodeURIComponent(parsedInput.value)}`;
 
       return cacheAndSendSteam({
