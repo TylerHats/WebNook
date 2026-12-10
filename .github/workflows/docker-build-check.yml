@@ -51,5 +51,52 @@ jobs:
           context: .
           platforms: ${{ inputs.platforms || 'linux/amd64' }}
           push: false
+          # Single-platform builds are loaded into the local Docker engine for the smoke test.
+          load: ${{ (inputs.platforms || 'linux/amd64') == 'linux/amd64' }}
+          tags: webnook:build-check
           cache-from: type=gha,scope=docker-build-check
           cache-to: type=gha,scope=docker-build-check,mode=max
+
+      # Boots the image the way docker-compose.yml does and checks that the runtime layout is
+      # correct: non-root user, writable data volume, sqlite3 bindings, git metadata for the
+      # self-updater, and no build toolchain baked into the image.
+      - name: Smoke-test the image
+        if: (inputs.platforms || 'linux/amd64') == 'linux/amd64'
+        run: |
+          set -euo pipefail
+          docker run -d --name webnook-smoke -p 4000:4000 -e NODE_ENV=production webnook:build-check
+          ok=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4000/api/health; then ok=true; break; fi
+            sleep 2
+          done
+          echo
+          if [ "$ok" != true ]; then docker logs webnook-smoke; exit 1; fi
+          curl -fsS http://127.0.0.1:4000/login | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:4000/api/setup/status
+          echo
+          docker exec webnook-smoke sh -euc '
+            test "$(id -u)" = 1000
+            test -s /app/backend/data/.jwt_secret
+            node -e "require(\"/app/backend/node_modules/sqlite3\")"
+            git -C /app rev-parse --short HEAD
+            echo "npm $(npm -v), git $(git --version | cut -d" " -f3)"
+            test ! -e /app/frontend/node_modules
+            test ! -e /app/backend/node_modules/typescript
+            test ! -e /usr/local/lib/node_modules/typescript
+            test ! -e /usr/local/lib/node_modules/vite
+          '
+          docker logs webnook-smoke 2>&1 | tail -n 20
+
+      # The in-app self-updater rebuilds inside the container (`npm run setup` + `npm run build`),
+      # installing the dev toolchain on demand. Prove that still works with the slim image.
+      - name: Smoke-test the in-container rebuild used by the self-updater
+        if: (inputs.platforms || 'linux/amd64') == 'linux/amd64'
+        run: |
+          set -euo pipefail
+          docker exec -e NODE_ENV=development -w /app webnook-smoke sh -euc 'npm run setup && npm run build'
+          docker exec webnook-smoke sh -euc 'test -f /app/frontend/dist/index.html && test -f /app/backend/dist/server.js'
+
+      - name: Clean up
+        if: always()
+        run: docker rm -f webnook-smoke >/dev/null 2>&1 || true

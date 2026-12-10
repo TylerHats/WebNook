@@ -10,7 +10,7 @@
     "test": "npm run build && node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
-    "@simplewebauthn/server": "^9.0.3",
+    "@simplewebauthn/server": "^14.2.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "css-tree": "^3.2.1",
@@ -43,5 +43,8 @@
   "overrides": {
     "tar": "$tar",
     "node-gyp": "^13.2.0"
+  },
+  "allowScripts": {
+    "sqlite3": true
   }
 }

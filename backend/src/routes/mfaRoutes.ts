@@ -14,6 +14,12 @@ import { authenticateToken, AuthenticatedRequest } from '../middleware/authMiddl
 import { createRateLimiter, getEffectiveBaseUrl } from '../utils/security';
 import { getCurrentLegalVersion } from '../services/legalService';
 import { issueSessionCookie } from '../services/sessionService';
+import {
+  encodePublicKeyForStorage,
+  storedRowToCredential,
+  storedRowToDescriptor,
+  userHandleFor
+} from '../utils/passkeyCredentials';
 
 const router = Router();
 const RP_NAME = 'WebNook Platform';
@@ -239,15 +245,11 @@ router.post('/passkey/register-options', authenticateToken, mfaVerifyLimiter, as
     const options = await generateRegistrationOptions({
       rpName: RP_NAME,
       rpID,
-      userID: String(user.id),
+      userID: userHandleFor(user.id),
       userName: user.username,
       userDisplayName: user.username,
       attestationType: 'none',
-      excludeCredentials: userPasskeys.map(pk => ({
-        id: Buffer.from(pk.id, 'base64url'),
-        type: 'public-key' as const,
-        transports: pk.transports ? JSON.parse(pk.transports) : undefined
-      })),
+      excludeCredentials: userPasskeys.map(pk => storedRowToDescriptor(pk)),
       authenticatorSelection: {
         residentKey: 'preferred',
         userVerification: 'preferred'
@@ -287,17 +289,18 @@ router.post('/passkey/register-verify', authenticateToken, mfaVerifyLimiter, asy
     const { verified, registrationInfo } = verification;
 
     if (verified && registrationInfo) {
-      const credentialID = req.body.id || Buffer.from(registrationInfo.credentialID).toString('base64url');
-      const credentialPublicKey = registrationInfo.credentialPublicKey;
-      const counter = registrationInfo.counter ?? 0;
-      const transports = req.body.response?.transports || [];
+      const { credential } = registrationInfo;
+      const credentialID = credential.id;
+      const credentialPublicKey = credential.publicKey;
+      const counter = credential.counter ?? 0;
+      const transports = credential.transports || req.body.response?.transports || [];
 
       await execute(
         'INSERT INTO passkey_credentials (id, user_id, public_key, counter, transports) VALUES (?, ?, ?, ?, ?)',
         [
           credentialID,
           user.id,
-          Buffer.from(credentialPublicKey).toString('base64'),
+          encodePublicKeyForStorage(credentialPublicKey),
           counter,
           JSON.stringify(transports)
         ]
@@ -329,11 +332,7 @@ router.post('/passkey/login-options', mfaVerifyLimiter, async (req: Authenticate
 
     const options = await generateAuthenticationOptions({
       rpID: await getRpId(req),
-      allowCredentials: userPasskeys.map(pk => ({
-        id: Buffer.from(pk.id, 'base64url'),
-        type: 'public-key' as const,
-        transports: pk.transports ? JSON.parse(pk.transports) : undefined
-      })),
+      allowCredentials: userPasskeys.map(pk => storedRowToDescriptor(pk)),
       userVerification: 'preferred'
     });
 
@@ -356,7 +355,10 @@ router.post('/passkey/login-verify', mfaVerifyLimiter, async (req: Authenticated
       return res.status(400).json({ error: 'Authentication challenge expired' });
     }
 
-    const passkey = await queryOne<any>('SELECT * FROM passkey_credentials WHERE id = ?', [response?.id]);
+    if (!response || typeof response.id !== 'string' || !response.id) {
+      return res.status(400).json({ error: 'Passkey not recognized' });
+    }
+    const passkey = await queryOne<any>('SELECT * FROM passkey_credentials WHERE id = ?', [response.id]);
     if (!passkey) {
       return res.status(400).json({ error: 'Passkey not recognized' });
     }
@@ -380,12 +382,7 @@ router.post('/passkey/login-verify', mfaVerifyLimiter, async (req: Authenticated
       expectedOrigin: origins.length === 1 ? origins[0] : origins,
       expectedRPID: rpID,
       requireUserVerification: false,
-      authenticator: {
-        credentialID: Buffer.from(passkey.id, 'base64url'),
-        credentialPublicKey: Buffer.from(passkey.public_key, 'base64'),
-        counter: passkey.counter,
-        transports: passkey.transports ? JSON.parse(passkey.transports) : undefined
-      }
+      credential: storedRowToCredential(passkey)
     });
 
     if (verification.verified) {

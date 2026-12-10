@@ -9,12 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@simplewebauthn/browser": "^9.0.1",
+    "@simplewebauthn/browser": "^14.2.0",
     "dompurify": "^3.5.1",
     "lucide-react": "^0.368.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-router-dom": "^6.22.3"
+    "react-router": "^7.18.7"
   },
   "devDependencies": {
     "@types/react": "^18.2.66",
@@ -22,5 +22,8 @@
     "@vitejs/plugin-react": "^4.7.0",
     "typescript": "^5.2.2",
     "vite": "^7.3.8"
+  },
+  "allowScripts": {
+    "esbuild": true
   }
 }

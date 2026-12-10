@@ -1,63 +1,79 @@
-# Stage 1: Build Frontend & Backend
-# Node.js 20 reached end-of-life in April 2026; Node.js 22 LTS is the supported baseline.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
+# syntax=docker/dockerfile:1
+#
+# WebNook multi-stage image (linux/amd64 + linux/arm64).
+#
+#   builder    compiles the frontend (Vite) and backend (tsc) on the native build platform.
+#   prod-deps  installs ONLY the backend's production dependencies for the target platform
+#              (sqlite3 native bindings, etc.).
+#   runner     the final image: Node.js 22 LTS + git + ffmpeg, compiled output, production
+#              node_modules, source trees and .git (for the in-app self-updater).
+#
+# Build-time tooling (TypeScript, Vite/esbuild, frontend node_modules, backend devDependencies)
+# is intentionally NOT shipped in the runtime image. The in-app self-updater still works: it
+# runs `npm run setup` (which installs dev dependencies) before `npm run build`, exactly like a
+# bare-metal install.
+#
+# The base image is pinned by digest (multi-arch index for node:22-alpine); Dependabot's
+# docker ecosystem keeps the digest current.
+
+# Stage 1: Build frontend & backend (native build platform; output is platform-independent)
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS builder
 
 WORKDIR /app
 
-# Copy root and package descriptors
 COPY package*.json ./
 COPY backend/package*.json ./backend/
 COPY frontend/package*.json ./frontend/
 
-# Install dependencies from lockfiles
 RUN npm ci --prefix backend --no-audit --no-fund && npm ci --prefix frontend --no-audit --no-fund
 
-# Copy source files
 COPY backend/ ./backend/
 COPY frontend/ ./frontend/
 
-# Build frontend and backend
 RUN npm run build
 
-# Stage 2: Runtime image
-FROM node:22-alpine AS runner
+# Stage 2: Backend production dependencies for the target platform
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS prod-deps
+
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY backend/package*.json ./backend/
+RUN npm ci --prefix backend --omit=dev --no-audit --no-fund \
+ && npm cache clean --force
+
+# Stage 3: Runtime image
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=4000
 
-# Apply Alpine security updates, then install git, ffmpeg, typescript, and vite for media
-# transcoding and in-container self-updating. Global tools are pinned to the same majors as the
-# project's devDependencies (unpinned `typescript` now resolves to the Go-based TS 7 binary), and
-# the bundled npm CLI is upgraded so its own vulnerable dependencies are not shipped.
-# NOTE: most remaining image size/CVE surface (.git, devDependencies, build toolchain) exists to
-# support the in-app self-updater; see the PR description for the follow-up discussion.
+# Apply Alpine security updates; git + ffmpeg are needed for the self-updater and media
+# transcoding. The npm CLI bundled with the base image is upgraded (pinned) because the
+# self-updater runs npm inside the container and the bundled release ships vulnerable
+# dependencies.
 RUN apk upgrade --no-cache \
  && apk add --no-cache git ffmpeg \
- && npm install -g npm@11 typescript@5 vite@7 \
- && npm cache clean --force
+ && npm install -g npm@11.21.3 --no-audit --no-fund \
+ && npm cache clean --force \
+ && rm -rf /root/.npm /tmp/*
 
-COPY package*.json ./
-COPY backend/package*.json ./backend/
-COPY frontend/package*.json ./frontend/
+# Source trees + git metadata so in-container `git reset` / `npm run build` self-updates work.
+# (.dockerignore keeps node_modules/, dist/, local data and secrets out of the build context.)
+COPY --chown=node:node package*.json ./
+COPY --chown=node:node backend/ ./backend/
+COPY --chown=node:node frontend/ ./frontend/
+COPY --chown=node:node .git ./.git
 
-# Copy full source trees into container so in-container git pull & tsc / vite build work 100%
-COPY backend/ ./backend/
-COPY frontend/ ./frontend/
+# Production-only backend dependencies and compiled output
+COPY --from=prod-deps --chown=node:node /app/backend/node_modules ./backend/node_modules
+COPY --from=builder --chown=node:node /app/backend/dist ./backend/dist
+COPY --from=builder --chown=node:node /app/frontend/dist ./frontend/dist
 
-# Copy git repository metadata for self-updater
-COPY .git ./.git
-
-# Install setup dependencies including devDependencies so npm run build can compile TypeScript & Vite assets
-RUN NODE_ENV=development npm ci --prefix backend --include=dev --no-audit --no-fund \
- && NODE_ENV=development npm ci --prefix frontend --include=dev --no-audit --no-fund
-
-# Copy compiled dist files
-COPY --from=builder /app/backend/dist ./backend/dist
-COPY --from=builder /app/frontend/dist ./frontend/dist
-
-# Create persistent storage directories and drop privileges to non-root node user
-RUN mkdir -p /app/backend/data /app/backend/uploads && chown -R node:node /app
+# Persistent storage directories; the app tree is owned by the non-root node user
+RUN mkdir -p /app/backend/data /app/backend/uploads \
+ && chown node:node /app /app/backend /app/frontend /app/backend/data /app/backend/uploads
 
 USER node
 
