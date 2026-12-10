@@ -43,7 +43,7 @@ Featuring **34 handcrafted themes** powered by declarative **Theme Engine v2** (
 
 WebNook is published on Docker Hub as [`tylerhats/webnook`](https://hub.docker.com/r/tylerhats/webnook).
 
-> **Release automation:** publishing a GitHub Release builds the multi-arch (`linux/amd64` + `linux/arm64`) image with GitHub Actions and pushes it to Docker Hub as `tylerhats/webnook:X.Y.Z`, `:X.Y`, `:X` and `:latest` (stable releases only; pre-releases only get their exact tag).
+> **Release automation:** publishing a GitHub Release builds the multi-arch (`linux/amd64` + `linux/arm64`) image with GitHub Actions and pushes it to Docker Hub (`tylerhats/webnook`) and GitHub Container Registry (`ghcr.io/tylerhats/webnook`) with the same tags: `:X.Y.Z`, `:X.Y`, `:X` and `:latest` (stable releases only; pre-releases only get their exact tag).
 
 Create a `docker-compose.yml` file:
 
@@ -171,7 +171,7 @@ sudo ./setup-ssl.sh
 - **Database**: SQLite (WAL mode) with automated schema tracking (`schema_migrations` up to v17) and indexed `uploads` ownership registry.
 - **Frontend**: React 18, TypeScript, Vite (code-split lazy chunks + deferred DOMPurify), CSS Custom Property Theme Engine.
 - **Authentication**: `HttpOnly` cookie sessions (`user_sessions` + `token_version` revocation), `bcryptjs`, JSON Web Tokens, `otplib` (TOTP 2FA), `@simplewebauthn` (Passkeys / FIDO2).
-- **Containerization**: Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:20-alpine` Docker image (`uid 1000`) with built-in healthchecks and persistent data/upload volumes.
+- **Containerization**: Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:22-alpine` Docker image (`uid 1000`) with built-in healthchecks and persistent data/upload volumes.
 
 ---
 
