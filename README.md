@@ -56,11 +56,23 @@ services:
     environment:
       - PORT=4000
       - NODE_ENV=production
+      # ---------------------------------------------------------------------------------
+      # IMPORTANT: Public URL of this instance (the address people type in their browser).
+      # Used for password-reset & email-verification links, CORS, and Passkeys.
+      # WebNook never builds email links from the request Host header, so if neither ORIGIN
+      # nor Admin -> Config -> "Public Site URL" is set, reset/verification emails are NOT sent.
+      # (The setup wizard fills "Public Site URL" automatically on new installs.)
+      # - ORIGIN=https://nook.example.com
+      # ---------------------------------------------------------------------------------
+      # Set ONLY when WebNook runs behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare
+      # Tunnel...): the number of proxy hops, or the proxy's IP/CIDR (e.g. 172.16.0.0/12).
+      # Leave unset when port 4000 is exposed directly, otherwise clients can spoof their IP
+      # via X-Forwarded-For and bypass rate limits.
+      # - TRUST_PROXY=1
+      # Passkey Relying Party ID (domain without port); defaults to the ORIGIN / Public Site URL host
+      # - RP_ID=nook.example.com
       # Optional: WebNook auto-generates and persists a secure 64-byte secret in /app/backend/data/.jwt_secret if omitted
       # - JWT_SECRET=replace_with_strong_64_char_random_secret
-      # Uncomment and set to your public domain/origin when deploying behind HTTPS/reverse proxy (required for Passkeys & strict CORS):
-      # - RP_ID=localhost
-      # - ORIGIN=http://localhost:4000
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -100,7 +112,7 @@ docker compose up -d
 
 ### Option 2: Local Installation Script
 
-For Linux servers running directly without Docker (requires Node.js 18+ and optionally `ffmpeg` in `PATH` for audio/WebP transcoding):
+For Linux servers running directly without Docker (requires Node.js 22 LTS or newer and optionally `ffmpeg` in `PATH` for audio/WebP transcoding):
 
 ```bash
 git clone https://github.com/TylerHats/WebNook.git
@@ -134,7 +146,10 @@ Detailed guides are available in the [`docs/`](docs/) directory (and mirrored to
 ## 🔒 SSL & Reverse Proxy Setup
 
 ### Reverse Proxy SSL Termination (Nginx, Caddy, Cloudflare)
-WebNook sets `trust proxy = 1` and reads `X-Forwarded-Proto` and `X-Forwarded-Host` automatically for WebAuthn Passkey origins and email links. You can also explicitly configure **Public Site URL** under **Admin → Config** so password reset emails and legal policy links always point to your canonical external domain.
+When WebNook runs behind a reverse proxy, set **`TRUST_PROXY`** (for example `TRUST_PROXY=1` for a single proxy hop, or the proxy's IP/CIDR) so rate limits and logs see real client IPs. It is **off by default**: with the port exposed directly, a trusted `X-Forwarded-For` header would let anyone spoof their IP and bypass the login/reset rate limits. `X-Forwarded-Proto` is still read for secure-cookie and HTTPS detection.
+
+> [!IMPORTANT]
+> Set **`ORIGIN`** (or **Admin → Config → Public Site URL**) to your canonical external URL, e.g. `ORIGIN=https://nook.example.com`. Password-reset and email-verification links are built **only** from these trusted settings — never from the request `Host` header (which an attacker can forge to steal reset tokens). If neither is configured, WebNook logs a warning at startup and refuses to send those emails until you set one. The setup wizard pre-fills Public Site URL from your browser's address on new installs.
 
 > [!TIP]
 > **50 MB Audio/Video Upload Support:** When deploying behind Nginx or another reverse proxy, set `client_max_body_size 64m;` and `proxy_read_timeout 120s;` so large video/audio uploads and FFmpeg transcoding never hit proxy `413` or timeout errors. See [Installation & Upgrading](docs/Installation-and-Upgrading.md#reverse-proxy-upload-limits-nginx--cloudflare) for a complete config snippet.
