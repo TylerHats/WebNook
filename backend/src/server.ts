@@ -7,10 +7,10 @@ import http from 'http';
 import { runMigrations } from './db/migrations';
 import { dataDir, execute, isRestoreInProgress, queryOne, uploadsDir } from './db/connection';
 import { authenticateToken, AuthenticatedRequest, resolveOptionalAuthUser } from './middleware/authMiddleware';
-import { parseCookies, safePathInside } from './utils/security';
+import { isHttpsRequest, parseCookies, resolveTrustedBaseUrl, safePathInside } from './utils/security';
 import { InvalidMediaError } from './services/mediaService';
 import { initBackupScheduler } from './services/backupScheduler';
-import { getCachedSettingsSync, getCachedSiteOrigin, loadSettingsCache } from './services/settingsCache';
+import { getCachedSettingsSync, getCachedSiteOrigin, getCachedSiteUrl, loadSettingsCache } from './services/settingsCache';
 import { registerSseClient } from './services/realtimeService';
 
 import authRoutes from './routes/authRoutes';
@@ -19,6 +19,7 @@ import nookRoutes from './routes/nookRoutes';
 import socialRoutes from './routes/socialRoutes';
 import integrationRoutes from './routes/integrationRoutes';
 import adminRoutes from './routes/adminRoutes';
+import { describeTrustProxy, parseTrustProxy } from './utils/proxyConfig';
 import setupRoutes from './routes/setupRoutes';
 import notificationRoutes from './routes/notificationRoutes';
 import friendRoutes from './routes/friendRoutes';
@@ -32,8 +33,26 @@ import mediaRoutes from './routes/mediaRoutes';
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-// Enable reverse proxy SSL termination & protocol detection
-app.set('trust proxy', 1);
+// Reverse proxy trust is opt-in via TRUST_PROXY (see utils/proxyConfig.ts and README).
+// Trusting X-Forwarded-For unconditionally would let anyone reaching the published port
+// spoof their client IP and bypass per-IP rate limits.
+const trustProxySetting = parseTrustProxy(process.env.TRUST_PROXY);
+app.set('trust proxy', trustProxySetting);
+
+if (trustProxySetting === false) {
+  let warnedForwardedHeader = false;
+  app.use((req, _res, next) => {
+    if (!warnedForwardedHeader && req.headers['x-forwarded-for']) {
+      warnedForwardedHeader = true;
+      console.warn(
+        '[WebNook] Received an X-Forwarded-For header but TRUST_PROXY is not set, so it is ignored. ' +
+          'If WebNook runs behind a reverse proxy, set TRUST_PROXY (e.g. TRUST_PROXY=1 or the proxy IP/CIDR) ' +
+          'so rate limits and logs see real client IPs.'
+      );
+    }
+    next();
+  });
+}
 
 function getEnvOrigin(): string {
   if (!process.env.ORIGIN) return '';
@@ -46,7 +65,7 @@ function getEnvOrigin(): string {
 
 function isOriginAllowedForRequest(origin: string, req: express.Request): boolean {
   const reqHost = String(req.get('host') || req.headers.host || '').split(',')[0].trim();
-  const reqProto = String(req.protocol || 'http').toLowerCase() === 'https' ? 'https' : 'http';
+  const reqProto = isHttpsRequest(req) ? 'https' : 'http';
   let sameOrigin = '';
   if (reqHost) {
     try {
@@ -540,6 +559,15 @@ async function startServer() {
     console.log('Initializing WebNook database migrations...');
     await runMigrations();
     await loadSettingsCache();
+    if (!resolveTrustedBaseUrl(getCachedSiteUrl())) {
+      console.warn(
+        '[WebNook] No Public Site URL or ORIGIN configured. ' +
+          (process.env.NODE_ENV === 'production'
+            ? 'Password-reset and verification emails are disabled until you set one '
+            : 'Email links will point at http://localhost (development mode). Set one ') +
+          '(Admin Dashboard → Settings → Public Site URL, or ORIGIN=https://your.domain).'
+      );
+    }
     await execute("DELETE FROM system_settings WHERE key = 'setup_lock'").catch(() => {});
 
     initBackupScheduler();
@@ -571,7 +599,7 @@ async function startServer() {
       http.createServer(app).listen(PORT, () => {
         console.log(`====================================================`);
         console.log(` 🚀 WebNook HTTP Server running on port ${PORT}`);
-        console.log(` Reverse Proxy SSL Detection Enabled ('trust proxy')`);
+        console.log(` Reverse proxy trust (TRUST_PROXY): ${describeTrustProxy(trustProxySetting)}`);
         console.log(` API Endpoint: http://localhost:${PORT}/api`);
         console.log(`====================================================`);
       });
