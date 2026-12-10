@@ -1568,7 +1568,7 @@ export const AccountSettingsPage: React.FC = () => {
                   <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: 'var(--accent-color)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <span>{brandAppName}</span>
                     <span style={{ fontSize: '0.75rem', padding: '0.15rem 0.55rem', borderRadius: '12px', background: 'var(--accent-color)', color: '#fff', fontWeight: 700 }}>
-                      {aboutInfo?.currentVersion || 'v3.7.2'}
+                      {aboutInfo?.currentVersion || 'v3.7.3'}
                     </span>
                   </h3>
                   <div style={{ fontSize: '0.78rem', opacity: 0.7, marginTop: '2px' }}>Powered by WebNook • Cozy Social Spaces</div>
@@ -1603,7 +1603,7 @@ export const AccountSettingsPage: React.FC = () => {
                       <span>Current Release</span>
                     </div>
                     <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent-color)' }}>
-                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.7.2'}
+                      {aboutInfo?.latestRelease?.tag || aboutInfo?.currentVersion || 'v3.7.3'}
                     </div>
                   </div>
                 </div>
@@ -1615,7 +1615,7 @@ export const AccountSettingsPage: React.FC = () => {
                     <span>Latest Release Notes & Features:</span>
                   </div>
                   <p style={{ fontSize: '0.83rem', lineHeight: 1.5, opacity: 0.9, margin: 0, whiteSpace: 'pre-wrap' }}>
-                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.7.2 introduces a configurable Admin Email Footer Text setting (defaulting to "Powered by WebNook") alongside Theme Engine v2 scenic backgrounds and Media Gallery filter fixes.'}
+                    {aboutInfo?.latestRelease?.notes || 'WebNook v3.7.3 is a security and supply-chain release: SimpleWebAuthn 14 passkeys (existing passkeys keep working), React Router 7, Custom CSS sandbox and SSRF hardening, and slimmer multi-arch Docker images on Docker Hub and GHCR with provenance and attestations.'}
                   </p>
                 </div>
 
