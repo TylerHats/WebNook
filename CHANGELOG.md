@@ -2,19 +2,37 @@
 
 All notable changes to WebNook are documented in this file.
 
-## [Unreleased]
+## [3.7.3] - 2026-12-10
 
 ### Security
+- **Passkeys on SimpleWebAuthn 14 (`mfaRoutes.ts`, `passkeyCredentials.ts`, `AuthPages.tsx`, `AccountSettingsPage.tsx`, `UserOnboardingPage.tsx`):** Upgraded `@simplewebauthn/server` and `@simplewebauthn/browser` from 9 to 14.2.0 (GHSA-6hxq-p678-4hr2). The stored passkey format and WebAuthn user handle are unchanged, so **existing passkeys keep working with no migration**.
+- **React Router 7 (`App.tsx` + 18 pages/components):** Moved from `react-router-dom` 6.30 to `react-router` 7.18.7 in declarative (library) mode, fixing GHSA-x8j4-g9rr-8j87, GHSA-7m2v-44vx-v55w, GHSA-wrjc-x8rr-h8h6 and GHSA-337j-9hxr-rhxg. No routing behavior changes.
+- **Custom CSS sandbox hang fixed (`cssSandbox.ts`):** CSS containing `<script` or `<style` without a closing `>` sent the sanitizer into an infinite loop that froze the server. Tag stripping now always terminates and runs in linear time. The client-side `sanitizeCss` also strips nested `<sty<style>le>` breakouts and escapes any stray `<`.
+- **Integration SSRF hardening (`integrationRoutes.ts`):** Steam, Spotify, TMDB and Open Library lookups may only reach an explicit host allowlist (redirects included), each connection is pinned to the IP that passed the private-address check (no DNS rebinding), and all IDs and keys are URL-encoded.
+- **Path containment (`fsGuard.ts`):** Upload temp files, staged media, StoryGraph CSV imports, backup restores and candidate restore databases must resolve inside the OS temp dir or the WebNook data/upload directories.
+- **Rate limiting (`security.ts`, `server.ts`, `adminRoutes.ts`):** `createRateLimiter` is now backed by `express-rate-limit` 8, using the same limits and `429` responses. New generous per-IP flood ceilings cover every API, upload, branding and page request (plus the admin API), and passkey registration verification is now limited like the other MFA routes.
+- **Linear-time input handling (`security.ts`, `authRoutes.ts`, `setupRoutes.ts`, `backupArchive.ts`, `emailService.ts`):** Replaced backtracking regexes (trailing-slash trimming, e-mail validation, query stripping) with linear helpers. URL safety checks decode nested HTML entities deliberately, and an untrusted value is no longer used as a console format string.
 - **Password-reset poisoning fix (`security.ts`, `authRoutes.ts`, `adminRoutes.ts`, `emailService.ts`):** Password-reset, email-verification, and notification email links are now built only from **Admin → Config → Public Site URL** or the `ORIGIN` environment variable, never from the request `Host` header. In production with neither configured, WebNook logs a startup warning and refuses to send token-bearing emails (forgot-password / resend-verification return `503` with guidance). The setup wizard now seeds Public Site URL from the admin's browser origin (unless `ORIGIN` is set).
 - **Configurable reverse-proxy trust (`server.ts`, `proxyConfig.ts`):** `trust proxy` is no longer hard-coded to `1`. New `TRUST_PROXY` env var (unset = off; hop count, IP/CIDR list, or `true`). Prevents clients that reach the published port directly from spoofing `X-Forwarded-For` to bypass per-IP rate limits. **Behind a reverse proxy, add `TRUST_PROXY=1`.**
 - **Dependency updates:** `sanitize-html` 2.18.2, `express` 4.22.3 (`proxy-addr` 2.0.8, `body-parser` 1.20.9, `qs` 6.16.3), `multer` 2.5.0, `nodemailer` 10.6.6, `tar` 8.1.7 (also forced for `sqlite3`/`node-gyp` via `overrides`), `sqlite3` 6.0.1, `vite` 7.3.8, plus non-breaking transitive fixes (`nanoid`, `source-map-js`, `brace-expansion`).
-- **Docker image:** Base moved from end-of-life `node:20-alpine` to `node:22-alpine`, `apk upgrade` applied at build, bundled npm upgraded to 11, and global `typescript`/`vite` pinned to the project majors.
+
+### Docker Image
+- **Slim multi-stage runtime image (`Dockerfile`):** The image now ships only the backend's production dependencies and compiled output. TypeScript, Vite/esbuild, frontend `node_modules` and backend devDependencies stay in the build stage, which removes their bundled Go binaries and old `tar` copies from the image.
+- The base image is pinned by digest (`node:22-alpine`, Node.js 22 LTS) and kept current by Dependabot. `apk upgrade` is still applied, and npm is pinned to 11.21.3.
+- **The in-app self-updater still works:** it installs the build toolchain on demand (`npm run setup`) before rebuilding. Its npm timeouts were raised to 15 minutes, and a failed update's rollback now reinstalls dependencies before rebuilding.
 
 ### Changed
 - Node.js 22 LTS is now the supported baseline for bare-metal installs (`install.sh` warns on Node 20 and refuses older versions).
 - Backup archive validation moved to `utils/backupArchive.ts` and ported to the `tar` v8 API.
 
+### CI & Release Automation
+- **Multi-arch images on every GitHub Release:** `linux/amd64` + `linux/arm64` images are published to Docker Hub (`tylerhats/webnook`) **and** GitHub Container Registry (`ghcr.io/tylerhats/webnook`). Tags: `X.Y.Z`, `X.Y`, `X` and `latest` (stable releases only). Each push carries SLSA build provenance, an SBOM, and signed GitHub attestations.
+- **Weekly Trivy image scans** of the published image (both architectures), with CRITICAL/HIGH findings in the repository Security tab.
+- **CodeQL, OpenSSF Scorecard, CI (backend build & tests, frontend build), Docker build check and Dependabot auto-merge** for patch/minor and security updates. The Docker build check now boots the image and exercises the self-updater rebuild.
+
 ### Added
+- Passkey test suite (`backend/test/passkey.test.js`): end-to-end registration and login against the real API using a software authenticator, including a credential stored in the pre-3.7.3 format.
+- Hardening regression tests (`backend/test/hardening.unit.test.js`).
 - Backend test suite (`npm test` in `backend/`): unit tests plus an end-to-end suite that boots the server with a fake SMTP server to cover the security fixes, multer uploads, nodemailer delivery, and tar backup/restore.
 - `.github/dependabot.yml` for npm (root, backend, frontend), Docker, and GitHub Actions with grouped minor/patch updates.
 - Documentation for `ORIGIN`, `TRUST_PROXY`, `UPLOADS_DIR`, `GIT_COMMIT_HASH`, `FFMPEG_PATH`, and SSL defaults.

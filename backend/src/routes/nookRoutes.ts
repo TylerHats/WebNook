@@ -280,18 +280,18 @@ router.get('/about', async (req: Request, res: Response) => {
     const channel = channelRow?.value || 'stable';
 
     const installedVersionRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_version"');
-    let currentPkgVersion = '3.7.2';
+    let currentPkgVersion = '3.7.3';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
     } catch {}
 
-    const version = currentPkgVersion || installedVersionRow?.value || '3.7.2';
+    const version = currentPkgVersion || installedVersionRow?.value || '3.7.3';
 
     const latestRelease = {
       tag: version.startsWith('v') ? version : `v${version}`,
       name: `WebNook ${version.startsWith('v') ? version : `v${version}`}`,
-      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Replaces the hardcoded email copyright/rights footer with an Admin-configurable Email Footer Text setting (smtp_footer_text, defaulting to "Powered by WebNook"), building on v3.7.1's Media Gallery filter fix and 33-theme scenic backgrounds.`,
+      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Security & supply-chain release: upgrades passkeys to SimpleWebAuthn 14 (existing passkeys keep working) and routing to React Router 7, fixes a Custom CSS sandbox hang, hardens integration lookups against SSRF, adds path containment and flood rate limits, and ships a slimmer multi-stage Docker image published to Docker Hub and GHCR with provenance, SBOM and attestations.`,
       published_at: new Date().toISOString()
     };
 
