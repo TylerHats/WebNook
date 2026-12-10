@@ -1,6 +1,6 @@
 # Stage 1: Build Frontend & Backend
 # Node.js 20 reached end-of-life in April 2026; Node.js 22 LTS is the supported baseline.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:25-alpine AS builder
 
 WORKDIR /app
 
@@ -20,7 +20,7 @@ COPY frontend/ ./frontend/
 RUN npm run build
 
 # Stage 2: Runtime image
-FROM node:22-alpine AS runner
+FROM node:25-alpine AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
