@@ -8,6 +8,13 @@
   <strong>A modern, customizable, self-hosted social platform for friend groups — inspired by classic personal web spaces.</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/TylerHats/WebNook/releases/latest"><img src="https://img.shields.io/github/v/release/TylerHats/WebNook?style=flat-square&labelColor=11161F&label=Release&color=10B981&logo=github" alt="Latest release" /></a>
+  <a href="https://github.com/TylerHats/WebNook/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/TylerHats/WebNook/ci.yml?branch=main&style=flat-square&labelColor=11161F&label=Build&logo=github" alt="Build status" /></a>
+  <a href="https://hub.docker.com/r/tylerhats/webnook"><img src="https://img.shields.io/docker/pulls/tylerhats/webnook?style=flat-square&labelColor=11161F&label=Docker%20pulls&color=2563EB&logo=docker" alt="Docker Hub pulls" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/TylerHats/WebNook?style=flat-square&labelColor=11161F&label=License&color=F59E0B" alt="License" /></a>
+</p>
+
 ---
 
 ## 📌 Overview
