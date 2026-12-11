@@ -21,6 +21,16 @@ WebNook brings back personal expression, cozy vibes, and complete privacy to soc
 
 ---
 
+## 🏷️ Image Tags
+
+- `3.7.3`: exact release
+- `3.7` and `3`: follow the latest patch / minor release
+- `latest`: latest stable release (pre-releases only get their exact tag)
+
+Images are multi-arch (`linux/amd64` + `linux/arm64`) and also published to GitHub Container Registry as `ghcr.io/tylerhats/webnook` with the same tags.
+
+---
+
 ## 🚀 Quick Start with Docker Compose
 
 Create a `docker-compose.yml` file:
