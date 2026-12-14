@@ -16,7 +16,7 @@
 # docker ecosystem keeps the digest current.
 
 # Stage 1: Build frontend & backend (native build platform; output is platform-independent)
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS builder
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS builder
 
 WORKDIR /app
 
@@ -32,7 +32,7 @@ COPY frontend/ ./frontend/
 RUN npm run build
 
 # Stage 2: Backend production dependencies for the target platform
-FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS prod-deps
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS prod-deps
 
 WORKDIR /app
 ENV NODE_ENV=production
@@ -42,7 +42,7 @@ RUN npm ci --prefix backend --omit=dev --no-audit --no-fund \
  && npm cache clean --force
 
 # Stage 3: Runtime image
-FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS runner
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
