@@ -367,7 +367,7 @@ async function resolveSteamHandle(input: string, apiKey?: string): Promise<{ ste
       }
     } catch (e) {}
 
-    const searchUrl = `https://steamcommunity.com/search/SearchCommunityAjax?text=${encodeURIComponent(clean)}&filter=users&sessionid=${sessionid}&page=1`;
+    const searchUrl = `https://steamcommunity.com/search/SearchCommunityAjax?text=${encodeURIComponent(clean)}&filter=users&sessionid=${encodeURIComponent(sessionid)}&page=1`;
     const searchHeaders: Record<string, string> = {
       'X-Requested-With': 'XMLHttpRequest'
     };
@@ -901,7 +901,7 @@ router.get('/movies/search', authenticateToken, async (req: Request, res: Respon
     const tmdbKey = tmdbKeyRow?.value;
 
     if (tmdbKey) {
-      const tmdbUrl = `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(q)}`;
+      const tmdbUrl = `https://api.themoviedb.org/3/search/multi?api_key=${encodeURIComponent(tmdbKey)}&query=${encodeURIComponent(q)}`;
       const tmdbRes = await fetchJson(tmdbUrl);
       const results = (tmdbRes.results || []).slice(0, 10).map((m: any) => ({
         id: `tmdb_${m.id}`,

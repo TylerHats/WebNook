@@ -2189,7 +2189,7 @@ export const NookCustomizerPage: React.FC = () => {
                           <span>{isUploadingAudio ? 'Uploading & Optimizing...' : (audioFileName || 'Choose Audio File...')}</span>
                           <input
                             type="file"
-                            accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus,.webm"
+                            accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.webm"
                             disabled={isUploadingAudio}
                             onChange={async (e) => {
                               const inputEl = e.target;

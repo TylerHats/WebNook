@@ -19,12 +19,12 @@ import {
 import { sandboxCustomCss } from '../utils/cssSandbox';
 import { clearSessionCookie, revokeAllUserSessions } from '../services/sessionService';
 import {
-  assertFinalSizeWithinQuota,
   buildUploadQuotaMeta,
+  commitUploadsWithinQuota,
   deleteUploadRecordAndFile,
   getUserQuotaStatus,
   QuotaExceededError,
-  registerUpload,
+  RegisterUploadInput,
   reserveQuotaBytes
 } from '../services/uploadRegistry';
 import { recordActivityEvent } from '../services/activityService';
@@ -280,18 +280,18 @@ router.get('/about', async (req: Request, res: Response) => {
     const channel = channelRow?.value || 'stable';
 
     const installedVersionRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_version"');
-    let currentPkgVersion = '3.7.3';
+    let currentPkgVersion = '3.8.0';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
     } catch {}
 
-    const version = currentPkgVersion || installedVersionRow?.value || '3.7.3';
+    const version = currentPkgVersion || installedVersionRow?.value || '3.8.0';
 
     const latestRelease = {
       tag: version.startsWith('v') ? version : `v${version}`,
       name: `WebNook ${version.startsWith('v') ? version : `v${version}`}`,
-      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Security & supply-chain release: upgrades passkeys to SimpleWebAuthn 14 (existing passkeys keep working) and routing to React Router 7, fixes a Custom CSS sandbox hang, hardens integration lookups against SSRF, adds path containment and flood rate limits, and ships a slimmer multi-stage Docker image published to Docker Hub and GHCR with provenance, SBOM and attestations.`,
+      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Hardens the Docker runtime (no npm, git, or build tools; updates via container pull), adds OOBE & Admin reverse-proxy setup with live /proxy-check diagnostics, enforces atomic upload quotas and magic-byte validated/transcoded branding logos, and syncs all 34 themes with the backend registry.`,
       published_at: new Date().toISOString()
     };
 
@@ -579,26 +579,21 @@ router.post('/upload/avatar', authenticateToken, uploadImage.fields([{ name: 'av
       createdFiles.push(path.join(uploadsDir, processedOrig.filename));
     }
 
-    releaseReservation();
-    releaseReservation = null;
-    await assertFinalSizeWithinQuota(
-      req.user!.id,
-      processedAvatar.sizeBytes + (processedOrig ? processedOrig.sizeBytes : 0)
-    );
-
-    await registerUpload({
-      filename: processedAvatar.filename,
-      userId: req.user!.id,
-      kind: 'avatar',
-      mimeType: processedAvatar.mimeType,
-      sizeBytes: processedAvatar.sizeBytes,
-      originalName: avatarFile.originalname
-    });
+    const uploadsToCommit: RegisterUploadInput[] = [
+      {
+        filename: processedAvatar.filename,
+        userId: req.user!.id,
+        kind: 'avatar',
+        mimeType: processedAvatar.mimeType,
+        sizeBytes: processedAvatar.sizeBytes,
+        originalName: avatarFile.originalname
+      }
+    ];
 
     let avatarOriginalUrl = avatarUrl;
     if (processedOrig && originalFile) {
       avatarOriginalUrl = `/uploads/${processedOrig.filename}`;
-      await registerUpload({
+      uploadsToCommit.push({
         filename: processedOrig.filename,
         userId: req.user!.id,
         kind: 'avatar_orig',
@@ -607,6 +602,9 @@ router.post('/upload/avatar', authenticateToken, uploadImage.fields([{ name: 'av
         originalName: originalFile.originalname
       });
     }
+
+    await commitUploadsWithinQuota(req.user!.id, uploadsToCommit, releaseReservation);
+    releaseReservation = null;
     createdFiles.length = 0;
 
     if (originalFile) {
@@ -678,26 +676,21 @@ router.post('/upload/banner', authenticateToken, uploadImage.fields([{ name: 'ba
       createdFiles.push(path.join(uploadsDir, processedOrig.filename));
     }
 
-    releaseReservation();
-    releaseReservation = null;
-    await assertFinalSizeWithinQuota(
-      req.user!.id,
-      processedBanner.sizeBytes + (processedOrig ? processedOrig.sizeBytes : 0)
-    );
-
-    await registerUpload({
-      filename: processedBanner.filename,
-      userId: req.user!.id,
-      kind: 'banner',
-      mimeType: processedBanner.mimeType,
-      sizeBytes: processedBanner.sizeBytes,
-      originalName: bannerFile.originalname
-    });
+    const uploadsToCommit: RegisterUploadInput[] = [
+      {
+        filename: processedBanner.filename,
+        userId: req.user!.id,
+        kind: 'banner',
+        mimeType: processedBanner.mimeType,
+        sizeBytes: processedBanner.sizeBytes,
+        originalName: bannerFile.originalname
+      }
+    ];
 
     let bannerOriginalUrl = bannerUrl;
     if (processedOrig && originalFile) {
       bannerOriginalUrl = `/uploads/${processedOrig.filename}`;
-      await registerUpload({
+      uploadsToCommit.push({
         filename: processedOrig.filename,
         userId: req.user!.id,
         kind: 'banner_orig',
@@ -706,6 +699,9 @@ router.post('/upload/banner', authenticateToken, uploadImage.fields([{ name: 'ba
         originalName: originalFile.originalname
       });
     }
+
+    await commitUploadsWithinQuota(req.user!.id, uploadsToCommit, releaseReservation);
+    releaseReservation = null;
     createdFiles.length = 0;
 
     if (originalFile) {
@@ -765,19 +761,22 @@ router.post('/upload/group-avatar', authenticateToken, uploadImage.single('avata
     const processed = await processImageUpload(req.file.path, uploadsDir, 'group');
     createdOutputPath = path.join(uploadsDir, processed.filename);
 
-    releaseReservation();
-    releaseReservation = null;
-    await assertFinalSizeWithinQuota(req.user!.id, processed.sizeBytes);
-
     const avatarUrl = `/uploads/${processed.filename}`;
-    await registerUpload({
-      filename: processed.filename,
-      userId: req.user!.id,
-      kind: 'group_avatar',
-      mimeType: processed.mimeType,
-      sizeBytes: processed.sizeBytes,
-      originalName: req.file.originalname
-    });
+    await commitUploadsWithinQuota(
+      req.user!.id,
+      [
+        {
+          filename: processed.filename,
+          userId: req.user!.id,
+          kind: 'group_avatar',
+          mimeType: processed.mimeType,
+          sizeBytes: processed.sizeBytes,
+          originalName: req.file.originalname
+        }
+      ],
+      releaseReservation
+    );
+    releaseReservation = null;
     createdOutputPath = null;
 
     const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
@@ -813,19 +812,22 @@ router.post('/upload/sticker', authenticateToken, uploadImage.single('sticker'),
     const processed = await processImageUpload(req.file.path, uploadsDir, 'sticker');
     createdOutputPath = path.join(uploadsDir, processed.filename);
 
-    releaseReservation();
-    releaseReservation = null;
-    await assertFinalSizeWithinQuota(req.user!.id, processed.sizeBytes);
-
     const stickerUrl = `/uploads/${processed.filename}`;
-    await registerUpload({
-      filename: processed.filename,
-      userId: req.user!.id,
-      kind: 'sticker',
-      mimeType: processed.mimeType,
-      sizeBytes: processed.sizeBytes,
-      originalName: req.file.originalname
-    });
+    await commitUploadsWithinQuota(
+      req.user!.id,
+      [
+        {
+          filename: processed.filename,
+          userId: req.user!.id,
+          kind: 'sticker',
+          mimeType: processed.mimeType,
+          sizeBytes: processed.sizeBytes,
+          originalName: req.file.originalname
+        }
+      ],
+      releaseReservation
+    );
+    releaseReservation = null;
     createdOutputPath = null;
 
     const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
@@ -861,19 +863,22 @@ router.post('/upload/music', authenticateToken, uploadAudio.single('music'), asy
     const processed = await processAudioUpload(req.file.path, uploadsDir, 'music');
     createdOutputPath = path.join(uploadsDir, processed.filename);
 
-    releaseReservation();
-    releaseReservation = null;
-    await assertFinalSizeWithinQuota(req.user!.id, processed.sizeBytes);
-
     const musicUrl = `/uploads/${processed.filename}`;
-    await registerUpload({
-      filename: processed.filename,
-      userId: req.user!.id,
-      kind: 'music',
-      mimeType: processed.mimeType,
-      sizeBytes: processed.sizeBytes,
-      originalName: req.file.originalname
-    });
+    await commitUploadsWithinQuota(
+      req.user!.id,
+      [
+        {
+          filename: processed.filename,
+          userId: req.user!.id,
+          kind: 'music',
+          mimeType: processed.mimeType,
+          sizeBytes: processed.sizeBytes,
+          originalName: req.file.originalname
+        }
+      ],
+      releaseReservation
+    );
+    releaseReservation = null;
     createdOutputPath = null;
 
     if (req.query.card_only !== 'true') {
@@ -952,26 +957,21 @@ router.post(
           createdFiles.push(path.join(uploadsDir, processedVideo.posterFilename));
         }
 
-        releaseReservation();
-        releaseReservation = null;
-        await assertFinalSizeWithinQuota(
-          req.user!.id,
-          processedVideo.sizeBytes + (processedVideo.posterSizeBytes || 0)
-        );
-
-        await registerUpload({
-          filename: processedVideo.filename,
-          userId: req.user!.id,
-          kind: 'media',
-          mimeType: processedVideo.mimeType,
-          sizeBytes: processedVideo.sizeBytes,
-          originalName: mediaFile.originalname
-        });
+        const videoUploads: RegisterUploadInput[] = [
+          {
+            filename: processedVideo.filename,
+            userId: req.user!.id,
+            kind: 'media',
+            mimeType: processedVideo.mimeType,
+            sizeBytes: processedVideo.sizeBytes,
+            originalName: mediaFile.originalname
+          }
+        ];
 
         let posterUrl: string | undefined;
         if (processedVideo.posterFilename) {
           posterUrl = `/uploads/${processedVideo.posterFilename}`;
-          await registerUpload({
+          videoUploads.push({
             filename: processedVideo.posterFilename,
             userId: req.user!.id,
             kind: 'media_poster',
@@ -980,6 +980,9 @@ router.post(
             originalName: `${mediaFile.originalname}.poster.webp`
           });
         }
+
+        await commitUploadsWithinQuota(req.user!.id, videoUploads, releaseReservation);
+        releaseReservation = null;
         createdFiles.length = 0;
 
         const videoUrl = `/uploads/${processedVideo.filename}`;
@@ -1006,26 +1009,21 @@ router.post(
         createdFiles.push(path.join(uploadsDir, processedOrig.filename));
       }
 
-      releaseReservation();
-      releaseReservation = null;
-      await assertFinalSizeWithinQuota(
-        req.user!.id,
-        processedImg.sizeBytes + (processedOrig ? processedOrig.sizeBytes : 0)
-      );
-
-      await registerUpload({
-        filename: processedImg.filename,
-        userId: req.user!.id,
-        kind: 'media',
-        mimeType: processedImg.mimeType,
-        sizeBytes: processedImg.sizeBytes,
-        originalName: mediaFile.originalname
-      });
+      const imageUploads: RegisterUploadInput[] = [
+        {
+          filename: processedImg.filename,
+          userId: req.user!.id,
+          kind: 'media',
+          mimeType: processedImg.mimeType,
+          sizeBytes: processedImg.sizeBytes,
+          originalName: mediaFile.originalname
+        }
+      ];
 
       let resolvedOrigUrl = mainUrl;
       if (processedOrig && originalFile) {
         resolvedOrigUrl = `/uploads/${processedOrig.filename}`;
-        await registerUpload({
+        imageUploads.push({
           filename: processedOrig.filename,
           userId: req.user!.id,
           kind: 'media_orig',
@@ -1033,7 +1031,13 @@ router.post(
           sizeBytes: processedOrig.sizeBytes,
           originalName: originalFile.originalname
         });
-      } else if (req.body?.existing_original_url) {
+      }
+
+      await commitUploadsWithinQuota(req.user!.id, imageUploads, releaseReservation);
+      releaseReservation = null;
+      createdFiles.length = 0;
+
+      if (!(processedOrig && originalFile) && req.body?.existing_original_url) {
         const candidateOrig = String(req.body.existing_original_url).trim();
         if (VALID_UPLOAD_URL_RE.test(candidateOrig)) {
           const origName = path.basename(candidateOrig);
@@ -1046,7 +1050,6 @@ router.post(
           }
         }
       }
-      createdFiles.length = 0;
 
       const quotaMeta = await buildUploadQuotaMeta(req.user!.id);
       return res.json({

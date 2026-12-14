@@ -10,21 +10,21 @@ WebNook brings back personal expression, cozy vibes, and complete privacy to soc
 
 ---
 
-## ✨ What's Included in v3.7.3
+## ✨ What's Included in v3.8.0
 
-- 🎨 **Theme Engine v2 + Rich Scenic Backgrounds (34 Themes)**: Art-directed SVG silhouettes, horizon skylines, and moving `<canvas>` layers across all 33 non-Win9X themes (Christmas tree & snowbanks behind glowing perimeter fairy lights, Midnight Velvet stage drapes & astrolabe, Cozy Coffee café window & pendant lamps + espresso cup, Cyberpunk/New Year skylines, Alpine peaks, Haunted hilltop, Sakura/Maple/Palm foliage, Frutiger rolling hills, Fluent bloom, volumetric Greenhouse sunbeams, Outrun laser grid, and more — keeping **Win9X Classic** intact), 34 bespoke SVG cursors & trails (including stepped Win9X cursor ghosts), Web Audio synth cues, and interactive bottom-right **Easter Egg charms on all 34 themes**.
+- 🎨 **Theme Engine v2 + Rich Scenic Backgrounds (34 Themes)**: Art-directed SVG silhouettes, horizon skylines, and moving `<canvas>` layers across all 33 non-Win9X themes (Christmas tree & snowbanks behind glowing perimeter fairy lights, Midnight Velvet stage drapes & astrolabe, Cozy Coffee café window & pendant lamps + espresso cup, Cyberpunk/New Year skylines, Alpine peaks, Haunted hilltop, Sakura/Maple/Palm foliage, Frutiger rolling hills, Fluent bloom, volumetric Greenhouse sunbeams, Outrun laser grid, and more — keeping **Win9X Classic** intact), 34 bespoke SVG cursors & trails (including stepped Win9X cursor ghosts), Web Audio synth cues, interactive bottom-right **Easter Egg charms on all 34 themes**, and full 34-theme backend registry parity (`GET /api/themes`).
 - 📸 **Media Gallery Cards, Fixed Photo Filters & Video Posters**: Showcase 1–5 mixed photos (`PNG`, `JPG`, `WebP`, animated `GIF`) and videos (`MP4`, `WebM`, `MOV`) with count-based adaptive layouts, non-mandatory square crop (retaining full originals for re-cropping), **Pick from Media Library** zero-quota reuse, 7 theme-styled frames & 7 CSS photo/video filters (fixed to apply cleanly across Win9X and all themes with live Customizer thumbnail previews), keyboard lightbox, and automatic H.264/AAC MP4 + `.webp` first-frame poster generation via `ffmpeg`.
-- 📦 **Personal Media Library & Storage Over-Provisioning**: Quality-82 WebP image optimization, MP4 video & WebP poster transcoding, 44.1 kHz MP3 audio streaming, per-user MB quotas (`/media`), admin-configurable **Storage Over-Provisioning Allowance (%)** (`media_overprovision_pct`, default `10%`) with red over-quota alerts & hard-cap blocking, in-use tracking, and admin orphan cleanup.
+- 📦 **Personal Media Library, Atomic Quotas & Over-Provisioning**: Quality-82 WebP image optimization, MP4 video & WebP poster transcoding, 44.1 kHz MP3 audio streaming, per-user MB quotas (`/media`) with race-free serialized quota reservation and commit (`commitUploadsWithinQuota`), admin-configurable **Storage Over-Provisioning Allowance (%)** (`media_overprovision_pct`, default `10%`) with red over-quota alerts & hard-cap blocking, in-use tracking, and admin orphan cleanup.
 - 🖼️ **Dual-Anchor Visual Sticker Studio & AST CSS Sandbox**: Lazy-loaded interactive drag/scale/rotate studio (`card` vs `container` pinning) and `css-tree` AST-scoped `.nook-user-scope` custom CSS with live **Validate CSS** checking.
 - 💬 **Real-Time Messaging (SSE), Bulletins & Invites**: Server-Sent Events (`/api/events`) with cursor pagination (`before_id`/`after_id`), cropped icons, markdown, reactions, threaded replies, isolated private Bug Reports, Friend Bulletins, Home Activity Feed, and single-use or unlimited (`max_uses = 0`) invite codes.
-- 🔐 **Hardened Auth, Sessions & Non-Root Multi-Arch Images**: `HttpOnly` cookie sessions with active device management and instant SSE disconnect on revocation, Origin/Referer CSRF enforcement, global App CSP, Passkeys & dual-factor TOTP disable, fail-closed `/uploads/*` ACLs, atomic live DB restore, and non-root (`uid 1000`) multi-arch images (`linux/amd64` + `linux/arm64`).
+- 🔐 **Hardened Auth, Reverse Proxy Setup & Minimal Non-Root Multi-Arch Images**: `HttpOnly` cookie sessions with active device management and instant SSE disconnect on revocation, Origin/Referer CSRF enforcement, global App CSP, Passkeys & dual-factor TOTP disable, DB-backed reverse-proxy trust (`trust_proxy`) in the Setup Wizard & Admin Settings with live `/proxy-check` diagnostics (`TRUST_PROXY` env override), magic-byte validated & transcoded branding logos, fail-closed `/uploads/*` ACLs, atomic live DB restore, and a stripped non-root (`uid 1000`) multi-arch image (`linux/amd64` + `linux/arm64`) with no `npm`/`git`/build toolchain in the runtime container.
 
 ---
 
 ## 🏷️ Image Tags
 
-- `3.7.3`: exact release
-- `3.7` and `3`: follow the latest patch / minor release
+- `3.8.0`: exact release
+- `3.8` and `3`: follow the latest patch / minor release
 - `latest`: latest stable release (pre-releases only get their exact tag)
 
 Images are multi-arch (`linux/amd64` + `linux/arm64`) and also published to GitHub Container Registry as `ghcr.io/tylerhats/webnook` with the same tags.

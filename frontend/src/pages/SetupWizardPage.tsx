@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Sparkles, Shield, User, Image, Upload, CheckCircle2, ArrowRight } from 'lucide-react';
+import { ReverseProxySetup } from '../components/ReverseProxySetup';
 
 export const SetupWizardPage: React.FC = () => {
   const { login } = useAuth();
@@ -11,10 +12,11 @@ export const SetupWizardPage: React.FC = () => {
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
-  // Step 1: Whitelabel Branding
+  // Step 1: Whitelabel Branding & Reverse Proxy
   const [appName, setAppName] = useState('WebNook');
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string>('/branding/logo.png');
+  const [trustProxy, setTrustProxy] = useState('false');
 
   // Step 2: Admin Account
   const [adminUsername, setAdminUsername] = useState('admin');
@@ -55,7 +57,8 @@ export const SetupWizardPage: React.FC = () => {
           admin_password: adminPassword,
           admin_display_name: adminDisplayName,
           // Seed the Public Site URL from the admin's browser so email links use a trusted origin.
-          site_url: window.location.origin
+          site_url: window.location.origin,
+          trust_proxy: trustProxy
         })
       });
 
@@ -169,6 +172,12 @@ export const SetupWizardPage: React.FC = () => {
                 </label>
               </div>
             </div>
+
+            <ReverseProxySetup
+              value={trustProxy}
+              onChange={setTrustProxy}
+              checkEndpoint="/api/setup/proxy-check"
+            />
 
             <button onClick={() => setStep(2)} className="btn-primary" style={{ marginTop: '0.5rem', alignSelf: 'flex-end', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
               <span>Next: Admin Account</span>

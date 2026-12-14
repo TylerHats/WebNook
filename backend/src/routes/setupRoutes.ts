@@ -5,7 +5,9 @@ import { validatePasswordComplexity } from './authRoutes';
 import { getCurrentLegalVersion, invalidateLegalCache } from '../services/legalService';
 import { createRateLimiter, isPlausibleEmail, normalizeConfiguredUrl } from '../utils/security';
 import { issueSessionCookie } from '../services/sessionService';
-import { refreshSettingsCache } from '../services/settingsCache';
+import { getCachedSettingsSync, refreshSettingsCache } from '../services/settingsCache';
+import { applyTrustProxy, validateTrustProxyInput } from '../utils/proxyConfig';
+import { inspectProxyRequest } from '../services/proxyCheckService';
 
 const router = Router();
 const RESERVED_USERNAMES = new Set(['system', 'bug_reports']);
@@ -39,6 +41,29 @@ router.get('/status', async (req: Request, res: Response) => {
     });
   } catch {
     return res.status(500).json({ error: 'Failed to check setup status' });
+  }
+});
+
+// Live reverse proxy diagnostic probe during OOBE (disabled once setup completes)
+router.get('/proxy-check', async (req: Request, res: Response) => {
+  try {
+    const humanCountRow = await queryOne<{ count: number }>(
+      "SELECT COUNT(*) as count FROM users WHERE role != 'system'"
+    );
+    const adminCountRow = await queryOne<{ count: number }>(
+      "SELECT COUNT(*) as count FROM users WHERE role = 'admin'"
+    );
+    const setupCompletedRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "setup_completed"');
+
+    if (setupCompletedRow?.value === 'true' || (humanCountRow?.count || 0) > 0 || (adminCountRow?.count || 0) > 0) {
+      return res.status(403).json({ error: 'Setup wizard has already been completed.' });
+    }
+
+    const trustParam = typeof req.query.trust === 'string' ? req.query.trust : undefined;
+    const spoofProbe = req.query.spoofProbe === '1';
+    return res.json(inspectProxyRequest(req, trustParam, spoofProbe));
+  } catch {
+    return res.status(500).json({ error: 'Failed to inspect reverse proxy configuration' });
   }
 });
 
@@ -104,9 +129,19 @@ router.post('/initialize', setupLimiter, async (req: Request, res: Response) => 
       admin_display_name,
       steam_api_key,
       site_url,
+      trust_proxy,
       legal_operator_name,
       legal_contact_email
     } = req.body;
+
+    let validatedTrustProxy: string | null = null;
+    if (trust_proxy !== undefined && String(trust_proxy).trim() !== '') {
+      const check = validateTrustProxyInput(trust_proxy);
+      if (!check.ok) {
+        return res.status(400).json({ error: check.error });
+      }
+      validatedTrustProxy = check.value;
+    }
 
     if (!admin_username || !admin_email || !admin_password) {
       return res.status(400).json({ error: 'Admin username, email, and password are required' });
@@ -171,6 +206,9 @@ router.post('/initialize', setupLimiter, async (req: Request, res: Response) => 
       if (normalizedSiteUrl && !normalizeConfiguredUrl(process.env.ORIGIN)) {
         await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['site_url', normalizedSiteUrl]);
       }
+      if (validatedTrustProxy !== null) {
+        await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['trust_proxy', validatedTrustProxy]);
+      }
       if (legal_operator_name) {
         await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['legal_operator_name', String(legal_operator_name).trim()]);
       }
@@ -183,6 +221,7 @@ router.post('/initialize', setupLimiter, async (req: Request, res: Response) => 
 
     invalidateLegalCache();
     await refreshSettingsCache();
+    applyTrustProxy(req.app, getCachedSettingsSync().trust_proxy);
 
     await issueSessionCookie(req, res, {
       id: userId,

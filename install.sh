@@ -21,7 +21,8 @@ elif [ "$NODE_MAJOR" -lt 22 ]; then
 fi
 
 echo "📦 Installing root, backend, and frontend dependencies..."
-npm run setup
+NODE_ENV=development npm install --no-audit --no-fund --no-package-lock
+NODE_ENV=development npm run setup
 
 echo "🔨 Building frontend static assets and backend TypeScript..."
 npm run build

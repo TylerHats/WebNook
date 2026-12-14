@@ -137,11 +137,12 @@ Also keep mobile responsiveness (`@media (max-width: 768px)`) and `@media (prefe
 
 ---
 
-## Step 3: Register in `registry.ts`
+## Step 3: Register in `registry.ts` & Backend Registry
 
 1. Open `frontend/src/themes/registry.ts`.
 2. Import your exported theme object (`import { myNewTheme } from './definitions/myNewTheme';`), re-export it, and add it to `ALL_THEMES`.
-3. Optionally update `frontend/src/pages/HomePage.tsx` and docs if you change the total count badge.
+3. Open `backend/src/services/themeRegistry.ts` and add the matching theme metadata entry to `BACKEND_THEMES` so `GET /api/themes` and backend theme validation stay in sync with the frontend.
+4. Optionally update `frontend/src/pages/HomePage.tsx` and docs if you change the total count badge.
 
 ---
 

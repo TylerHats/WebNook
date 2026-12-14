@@ -2,6 +2,28 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [3.8.0] - 2026-12-13
+
+### Security & Hardening
+- **Minimal Runtime Docker Image & Update Gating (`Dockerfile`, `adminRoutes.ts`, `AdminDashboardPage.tsx`):** Stripped `npm`, `npx`, `corepack`, `.git`, and build-time packages from the final `runner` stage (`WEBNOOK_IN_DOCKER=1`), reducing container attack surface and CVEs. In-app Git self-updates are now gated in Docker (`selfUpdateSupported: false`, clear `docker compose pull && docker compose up -d` instructions in **Admin → Updates**).
+- **Admin Branding Logo Validation & Transcoding (`adminRoutes.ts`, `server.ts`):** Admin branding logo uploads now stage into `os.tmpdir()` and run through `processImageUpload()` (magic-byte inspection + `ffmpeg` WebP transcoding, rejecting spoofed files with HTTP `400`, cleaning up stale `logo*` files, and deriving PWA `/manifest.json` icon MIME types dynamically).
+- **URL Parameter Encoding (`integrationRoutes.ts`, `adminRoutes.ts`):** URL-encoded `tmdbKey`, Steam `sessionid`, and beta release `latestTag.name` in outbound API queries.
+
+### Reverse Proxy Setup & Diagnostics
+- **DB-Backed `trust_proxy` + Live Diagnostic Probe (`proxyConfig.ts`, `proxyCheckService.ts`, `setupRoutes.ts`, `adminRoutes.ts`, `ReverseProxySetup.tsx`):** Added guided Reverse Proxy configuration to both the OOBE Setup Wizard and **Admin → Config**, complete with CIDR/IP/preset validation (`loopback`, `uniquelocal`, `linklocal`), live `/api/setup/proxy-check` & `/api/admin/proxy-check` inspection with `X-Forwarded-For` spoof-canary probing, `TRUST_PROXY` env var precedence/lock indicators, and immediate `applyTrustProxy` sync on startup, setup, settings save, restore, and factory wipe.
+
+### Reliability, Theme Parity & Tooling
+- **Atomic Upload Quota Enforcement (`uploadRegistry.ts`, `nookRoutes.ts`, `mediaRoutes.ts`):** Replaced split `reserve`/`release`/`assertFinalSize`/`register` steps with atomic `commitUploadsWithinQuota()` inside `runSerializedForUser` + `runTransaction`, holding reservations until DB commit so concurrent uploads can never race past the configured storage cap.
+- **34-Theme Backend Registry Parity (`themeRegistry.ts`):** Synchronized `BACKEND_THEMES` with all 34 frontend themes (`Theme Engine v2`).
+- **Bare-Metal Installer Fix (`install.sh`):** Installed root `devDependencies` (`concurrently`) alongside `setup` (`NODE_ENV=development` + `--no-package-lock`) so `npm run dev` works out of the box on fresh bare-metal installs.
+- **UI & Documentation Sync (`NookCustomizerPage.tsx`, `README.md`, `docs/*`):** Removed unsupported `.opus` from the customizer audio accept filter and `docs/Themes-and-Customization.md`, replaced stale `tar.Parser` mentions with strict `tar` pre-scan checks, and updated `Creating-Themes.md`, `Admin-Dashboard-and-Backups.md`, `Installation-and-Upgrading.md`, and `Security-and-Authentication.md`.
+
+### CI & Workflows
+- **Workflow Hardening (`docker-build-check.yml`, `docker-release.yml`, `dependabot-auto-merge.yml`):** Updated `docker-build-check.yml` smoke checks to verify the hardened no-`git`/no-`npm` runtime image, gated `:major.minor`/`:major` tags behind stable releases in `docker-release.yml`, and updated `dependabot-auto-merge.yml` for `pull_request_target` with explicit ecosystem handling.
+- **Regression Tests:** Added `backend/test/uploadQuota.unit.test.js`, `backend/test/proxyAndThemes.unit.test.js`, and branding logo upload validation/spoof-rejection coverage in `backend/test/integration.test.js`.
+
+---
+
 ## [3.7.3] - 2026-12-10
 
 ### Security

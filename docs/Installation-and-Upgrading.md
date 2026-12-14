@@ -130,7 +130,7 @@ npm start
 | `PORT` | `4000` | HTTP/HTTPS listener port |
 | `NODE_ENV` | `production` | Express runtime mode. Outside `production`, email links fall back to `http://localhost:PORT` when no public URL is configured |
 | `ORIGIN` | *(Recommended)* | Canonical public URL, e.g. `https://nook.example.com`. Allowed CORS/CSRF origin, default Passkey origin, and fallback base for **email links** when **Admin → Config → Public Site URL** is empty. With neither set, password-reset and verification emails are **not sent** (production) |
-| `TRUST_PROXY` | *(unset = off)* | Reverse-proxy trust for `X-Forwarded-For` / client IP. `1`/`2`… = number of proxy hops; or a comma list of proxy IPs/CIDRs or `loopback`, `uniquelocal`; `true` trusts every hop (not recommended). Leave unset when the port is exposed directly |
+| `TRUST_PROXY` | *(unset = DB setting / off)* | Reverse-proxy trust for `X-Forwarded-For` / client IP. `1`/`2`… = number of proxy hops; or a comma list of proxy IPs/CIDRs or `loopback`, `uniquelocal`; `true` trusts every hop (not recommended). Overrides and locks the Setup Wizard / **Admin → Config → Reverse Proxy** setting when set; leave unset when the port is exposed directly |
 | `RP_ID` | Host of `ORIGIN` / Public Site URL | WebAuthn Passkey Relying Party ID (domain name without port) |
 | `DATA_DIR` | `backend/data` (`/app/backend/data` in container) | Path storing `webnook.db`, `.jwt_secret`, `branding/`, and `backups/` |
 | `UPLOADS_DIR` | `backend/uploads` (`/app/backend/uploads` in container) | Path storing user uploads (avatars, banners, stickers, audio/video, media library) |
@@ -142,7 +142,7 @@ npm start
 ### Reverse proxy checklist
 
 1. Set `ORIGIN=https://your.domain` (or **Admin → Config → Public Site URL**).
-2. Set `TRUST_PROXY` to your hop count (usually `1`) or your proxy's address range.
+2. Configure trusted proxies in the Setup Wizard / **Admin → Config → Reverse Proxy**, or set `TRUST_PROXY` (which overrides and locks the UI setting) to your hop count (usually `1`) or your proxy's address range.
 3. Forward `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto` from the proxy (see the Nginx example above).
 4. Avoid also publishing port 4000 to the internet; bind it to `127.0.0.1:4000:4000` or an internal Docker network.
 
