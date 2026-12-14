@@ -37,7 +37,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # the Dockerfile copies .git
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -57,9 +56,9 @@ jobs:
           cache-from: type=gha,scope=docker-build-check
           cache-to: type=gha,scope=docker-build-check,mode=max
 
-      # Boots the image the way docker-compose.yml does and checks that the runtime layout is
-      # correct: non-root user, writable data volume, sqlite3 bindings, git metadata for the
-      # self-updater, and no build toolchain baked into the image.
+      # Boots the image the way docker-compose.yml does and checks that the hardened runtime
+      # layout is correct: non-root user, writable data volume, sqlite3 bindings, ffmpeg,
+      # WEBNOOK_IN_DOCKER=1, compiled dist/ assets, and no git/npm/build toolchain in the image.
       - name: Smoke-test the image
         if: (inputs.platforms || 'linux/amd64') == 'linux/amd64'
         run: |
@@ -77,25 +76,23 @@ jobs:
           echo
           docker exec webnook-smoke sh -euc '
             test "$(id -u)" = 1000
+            test "$WEBNOOK_IN_DOCKER" = "1"
             test -s /app/backend/data/.jwt_secret
+            test -f /app/frontend/dist/index.html
+            test -f /app/backend/dist/server.js
             node -e "require(\"/app/backend/node_modules/sqlite3\")"
-            git -C /app rev-parse --short HEAD
-            echo "npm $(npm -v), git $(git --version | cut -d" " -f3)"
+            command -v ffmpeg >/dev/null
+            ! command -v git >/dev/null 2>&1
+            ! command -v npm >/dev/null 2>&1
+            ! command -v npx >/dev/null 2>&1
+            ! command -v corepack >/dev/null 2>&1
+            test ! -e /app/.git
             test ! -e /app/frontend/node_modules
             test ! -e /app/backend/node_modules/typescript
-            test ! -e /usr/local/lib/node_modules/typescript
-            test ! -e /usr/local/lib/node_modules/vite
+            test ! -e /usr/local/lib/node_modules/npm
+            test ! -e /usr/local/lib/node_modules/corepack
           '
           docker logs webnook-smoke 2>&1 | tail -n 20
-
-      # The in-app self-updater rebuilds inside the container (`npm run setup` + `npm run build`),
-      # installing the dev toolchain on demand. Prove that still works with the slim image.
-      - name: Smoke-test the in-container rebuild used by the self-updater
-        if: (inputs.platforms || 'linux/amd64') == 'linux/amd64'
-        run: |
-          set -euo pipefail
-          docker exec -e NODE_ENV=development -w /app webnook-smoke sh -euc 'npm run setup && npm run build'
-          docker exec webnook-smoke sh -euc 'test -f /app/frontend/dist/index.html && test -f /app/backend/dist/server.js'
 
       - name: Clean up
         if: always()

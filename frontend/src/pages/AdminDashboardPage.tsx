@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { ReverseProxySetup } from '../components/ReverseProxySetup';
 import { PasswordComplexityIndicator } from '../components/ui/PasswordComplexityIndicator';
 import { isSafeUrl } from '../utils/urlValidation';
 import { copyToClipboard } from '../utils/clipboard';
@@ -133,6 +134,7 @@ export const AdminDashboardPage: React.FC = () => {
     app_name: 'WebNook',
     logo_url: '/branding/logo.png',
     site_url: '',
+    trust_proxy: 'false',
     smtp_host: '',
     smtp_port: '587',
     smtp_user: '',
@@ -170,6 +172,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [orphanStats, setOrphanStats] = useState<any>(null);
   const [isScanningOrphans, setIsScanningOrphans] = useState(false);
   const [isCleaningOrphans, setIsCleaningOrphans] = useState(false);
+  const [trustProxyEnvLocked, setTrustProxyEnvLocked] = useState(false);
   const [updateJobStatus, setUpdateJobStatus] = useState<any>(null);
   const updatePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isMountedRef = useRef(true);
@@ -307,7 +310,12 @@ export const AdminDashboardPage: React.FC = () => {
   const loadSettings = () => {
     fetch('/api/admin/settings', { credentials: 'same-origin', cache: 'no-store' })
       .then(res => res.json())
-      .then(data => { if (data.settings) setSettings(prev => ({ ...prev, ...data.settings })); })
+      .then(data => {
+        if (data.settings) setSettings(prev => ({ ...prev, ...data.settings }));
+        if (typeof data.trust_proxy_env_locked === 'boolean') {
+          setTrustProxyEnvLocked(data.trust_proxy_env_locked);
+        }
+      })
       .catch(err => console.error(err));
   };
 
@@ -942,12 +950,21 @@ export const AdminDashboardPage: React.FC = () => {
                   {renderMarkdown(updateInfo.latestRelease?.notes)}
                 </div>
 
-                <div style={{ background: 'rgba(59, 130, 246, 0.12)', padding: '1rem', borderRadius: '10px', border: '1px solid #3b82f6', fontSize: '0.85rem', lineHeight: 1.6, marginTop: '1rem' }}>
-                  ⚡ <strong>Automated Self-Update & Schema Migration:</strong>
-                  <p style={{ marginTop: '0.3rem' }}>
-                    Clicking <strong>Apply Update & Pull Code</strong> fetches the latest release from Git, compiles static assets, executes all database schema migrations, and restarts WebNook seamlessly!
-                  </p>
-                </div>
+                {updateInfo.inDocker ? (
+                  <div style={{ background: 'rgba(59, 130, 246, 0.12)', padding: '1rem', borderRadius: '10px', border: '1px solid #3b82f6', fontSize: '0.85rem', lineHeight: 1.6, marginTop: '1rem' }}>
+                    🐳 <strong>Containerized Deployment Detected:</strong>
+                    <p style={{ marginTop: '0.3rem' }}>
+                      {updateInfo.updateInstructions || 'Pull the latest container image and recreate the container (docker compose pull && docker compose up -d).'}
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{ background: 'rgba(59, 130, 246, 0.12)', padding: '1rem', borderRadius: '10px', border: '1px solid #3b82f6', fontSize: '0.85rem', lineHeight: 1.6, marginTop: '1rem' }}>
+                    ⚡ <strong>Automated Self-Update & Schema Migration:</strong>
+                    <p style={{ marginTop: '0.3rem' }}>
+                      Clicking <strong>Apply Update & Pull Code</strong> fetches the latest release from Git, compiles static assets, executes all database schema migrations, and restarts WebNook seamlessly!
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -956,22 +973,24 @@ export const AdminDashboardPage: React.FC = () => {
                 <RefreshCw size={16} style={{ flexShrink: 0 }} />
                 <span>Check GitHub Releases</span>
               </button>
-              <button
-                onClick={handleApplyUpdate}
-                className={updateInfo?.updateAvailable ? 'btn-primary' : 'btn-secondary'}
-                disabled={isUpdating || !updateInfo?.updateAvailable}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  flexShrink: 0,
-                  opacity: updateInfo?.updateAvailable ? 1 : 0.4,
-                  cursor: updateInfo?.updateAvailable ? 'pointer' : 'not-allowed'
-                }}
-              >
-                <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
-                <span>{isUpdating ? 'Updating & Migrating DB...' : updateInfo?.updateAvailable ? 'Apply Update & Pull Code' : 'No Update Available'}</span>
-              </button>
+              {!updateInfo?.inDocker && (
+                <button
+                  onClick={handleApplyUpdate}
+                  className={updateInfo?.updateAvailable ? 'btn-primary' : 'btn-secondary'}
+                  disabled={isUpdating || !updateInfo?.updateAvailable}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    flexShrink: 0,
+                    opacity: updateInfo?.updateAvailable ? 1 : 0.4,
+                    cursor: updateInfo?.updateAvailable ? 'pointer' : 'not-allowed'
+                  }}
+                >
+                  <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                  <span>{isUpdating ? 'Updating & Migrating DB...' : updateInfo?.updateAvailable ? 'Apply Update & Pull Code' : 'No Update Available'}</span>
+                </button>
+              )}
             </div>
 
             {updateJobStatus && updateJobStatus.status && updateJobStatus.status !== 'idle' && (
@@ -1399,6 +1418,15 @@ export const AdminDashboardPage: React.FC = () => {
                     <span>Use Current Origin</span>
                   </button>
                 </div>
+              </div>
+
+              <div>
+                <ReverseProxySetup
+                  value={settings.trust_proxy || 'false'}
+                  onChange={v => setSettings({ ...settings, trust_proxy: v })}
+                  checkEndpoint="/api/admin/proxy-check"
+                  envLocked={trustProxyEnvLocked}
+                />
               </div>
 
               <div>

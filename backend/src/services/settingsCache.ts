@@ -5,6 +5,7 @@ export interface CachedSettings {
   site_origin: string;
   app_name: string;
   logo_url: string;
+  trust_proxy: string;
   invite_only_registration: boolean;
   module_bulletins_enabled: boolean;
   module_activity_feed_enabled: boolean;
@@ -19,6 +20,7 @@ const DEFAULT_SETTINGS: CachedSettings = {
   site_origin: '',
   app_name: 'WebNook',
   logo_url: '/branding/logo.png',
+  trust_proxy: 'false',
   invite_only_registration: false,
   module_bulletins_enabled: true,
   module_activity_feed_enabled: true,
@@ -56,6 +58,7 @@ export async function loadSettingsCache(): Promise<CachedSettings> {
         'site_url',
         'app_name',
         'logo_url',
+        'trust_proxy',
         'invite_only_registration',
         'module_bulletins_enabled',
         'module_activity_feed_enabled',
@@ -90,6 +93,7 @@ export async function loadSettingsCache(): Promise<CachedSettings> {
         site_origin: parseOrigin(siteUrl),
         app_name: (map.app_name || 'WebNook').trim() || 'WebNook',
         logo_url: (map.logo_url || '/branding/logo.png').trim() || '/branding/logo.png',
+        trust_proxy: (map.trust_proxy || 'false').trim() || 'false',
         invite_only_registration: map.invite_only_registration === 'true',
         module_bulletins_enabled: map.module_bulletins_enabled !== 'false',
         module_activity_feed_enabled: map.module_activity_feed_enabled !== 'false',

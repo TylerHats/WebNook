@@ -74,7 +74,6 @@ jobs:
         with:
           ref: refs/tags/${{ steps.tag.outputs.tag }}
           persist-credentials: false
-          fetch-depth: 0 # the image bundles .git for the in-app self-updater
 
       - name: Resolve commit
         id: commit
@@ -112,8 +111,8 @@ jobs:
             latest=false
           tags: |
             type=semver,pattern={{version}},value=${{ steps.tag.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ steps.tag.outputs.tag }}
-            type=semver,pattern={{major}},value=${{ steps.tag.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.tag.outputs.tag }},enable=${{ steps.tag.outputs.latest == 'true' }}
+            type=semver,pattern={{major}},value=${{ steps.tag.outputs.tag }},enable=${{ steps.tag.outputs.latest == 'true' }}
             type=raw,value=latest,enable=${{ steps.tag.outputs.latest == 'true' }}
 
       - name: Build and push to Docker Hub and GHCR (linux/amd64, linux/arm64)

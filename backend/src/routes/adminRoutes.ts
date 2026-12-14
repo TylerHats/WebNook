@@ -14,16 +14,19 @@ import { runMigrations } from '../db/migrations';
 import { sendIntegrationErrorEmail, sendAccountDisabledEmail, sendPasswordResetEmail, sendStyledEmail } from '../services/emailService';
 import { validatePasswordComplexity } from './authRoutes';
 import { createRateLimiter, getEffectiveBaseUrl, getEmailLinkBaseUrl, safePathInside } from '../utils/security';
-import { resolveWithinRoots } from '../utils/fsGuard';
+import { resolveWithinRoots, scratchAndDataRoots } from '../utils/fsGuard';
 import { validateAndExtractTarSafe } from '../utils/backupArchive';
+import { InvalidMediaError, processImageUpload } from '../services/mediaService';
 import { invalidateLegalCache } from '../services/legalService';
 import { clearEnsuredUsersCache } from './messageRoutes';
 import { createNotification } from './notificationRoutes';
 import { disconnectAllClients } from '../services/realtimeService';
 import { clearLastSeenCache, clearSessionCookie, revokeAllUserSessions } from '../services/sessionService';
-import { invalidateSettingsCache, refreshSettingsCache } from '../services/settingsCache';
+import { getCachedSettingsSync, invalidateSettingsCache, refreshSettingsCache } from '../services/settingsCache';
 import { computeReferencedFilenames, deleteUploadRecordAndFile } from '../services/uploadRegistry';
 import { isSafeUrl } from '../utils/security';
+import { applyTrustProxy, isTrustProxyEnvLocked, validateTrustProxyInput } from '../utils/proxyConfig';
+import { inspectProxyRequest } from '../services/proxyCheckService';
 
 const router = Router();
 // Admin endpoints include expensive operations (backups, restores, orphan scans, updates), so they
@@ -39,9 +42,24 @@ router.use(adminLimiter, authenticateToken as any, requireAdmin as any);
 const REPO_OWNER = 'TylerHats';
 const REPO_NAME = 'WebNook';
 
+function isInDocker(): boolean {
+  return process.env.WEBNOOK_IN_DOCKER === '1' || fs.existsSync('/.dockerenv');
+}
+
 const customBrandingDir = path.join(dataDir, 'branding');
 if (!fs.existsSync(customBrandingDir)) {
   fs.mkdirSync(customBrandingDir, { recursive: true });
+}
+
+const BRANDING_STAGE_DIR = path.join(os.tmpdir(), 'webnook-uploads-stage');
+const BRANDING_FILE_ROOTS = scratchAndDataRoots(uploadsDir, dataDir);
+
+function safeUnlinkBrandingFile(filePath?: string) {
+  const safePath = resolveWithinRoots(filePath, BRANDING_FILE_ROOTS);
+  if (!safePath) return;
+  try {
+    if (fs.existsSync(safePath)) fs.unlinkSync(safePath);
+  } catch {}
 }
 
 const BRANDING_MIME_EXT: Record<string, string> = {
@@ -54,11 +72,14 @@ const BRANDING_MIME_EXT: Record<string, string> = {
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, customBrandingDir);
+    if (!fs.existsSync(BRANDING_STAGE_DIR)) {
+      fs.mkdirSync(BRANDING_STAGE_DIR, { recursive: true });
+    }
+    cb(null, BRANDING_STAGE_DIR);
   },
   filename: (req, file, cb) => {
     const ext = BRANDING_MIME_EXT[file.mimetype] || '.png';
-    cb(null, `logo${ext}`);
+    cb(null, `logo-${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
   }
 });
 
@@ -639,7 +660,7 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
     const installedCommitRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_commit_sha"');
     const installedCommit = installedCommitRow?.value;
 
-    let currentPkgVersion = '3.7.3';
+    let currentPkgVersion = '3.8.0';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
@@ -702,7 +723,7 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
         currentVersion = pickNewerTag(pkgTag, installedVersion);
 
         let commitNotes = '';
-        const tagCommits = await getGitHubApi(`/repos/${REPO_OWNER}/${REPO_NAME}/commits?sha=${latestTag.name}`);
+        const tagCommits = await getGitHubApi(`/repos/${REPO_OWNER}/${REPO_NAME}/commits?sha=${encodeURIComponent(latestTag.name)}`);
         if (Array.isArray(tagCommits) && tagCommits.length > 0) {
           commitNotes = tagCommits.slice(0, 5).map((c: any) => `• ${c.commit.message.split('\n')[0]}`).join('\n');
         }
@@ -731,12 +752,18 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
 
     const normalize = (v: string) => (v ? v.replace(/^v/i, '').trim().toLowerCase() : '');
     const updateAvailable = normalize(targetVersion) !== '' && normalize(currentVersion) !== normalize(targetVersion);
+    const inDocker = isInDocker();
 
     return res.json({
       currentVersion,
       targetVersion,
       channel,
       updateAvailable,
+      inDocker,
+      selfUpdateSupported: !inDocker,
+      updateInstructions: inDocker
+        ? 'Docker deployments update by pulling the latest container image (docker compose pull && docker compose up -d).'
+        : undefined,
       latestRelease: latestReleaseInfo || { tag: targetVersion, name: `WebNook ${targetVersion}`, notes: 'You are running the latest version.' }
     });
   } catch {
@@ -759,6 +786,12 @@ router.post('/update/channel', async (req: AuthenticatedRequest, res: Response) 
 });
 
 router.post('/update/apply', (req: AuthenticatedRequest, res: Response) => {
+  if (isInDocker()) {
+    return res.status(400).json({
+      error: 'In-app self-updates are disabled inside Docker containers. Pull the latest container image and recreate the container (docker compose pull && docker compose up -d).'
+    });
+  }
+
   if (updateState.status === 'running') {
     return res.status(409).json({ error: 'An update is already in progress.', status: updateState });
   }
@@ -1016,7 +1049,7 @@ export async function createBackupArchiveInternal(): Promise<{ filename: string;
 
     await fs.promises.writeFile(path.join(stageDir, 'backup_metadata.json'), JSON.stringify({
       created_at: new Date().toISOString(),
-      version: '3.7.3',
+      version: '3.8.0',
       type: 'full_compressed'
     }, null, 2));
 
@@ -1187,6 +1220,7 @@ router.post('/backups/restore', restoreUpload.single('backup_file'), async (req:
     await runMigrations();
     invalidateLegalCache();
     await refreshSettingsCache();
+    applyTrustProxy(req.app, getCachedSettingsSync().trust_proxy);
     clearEnsuredUsersCache();
     disconnectAllClients();
     clearLastSeenCache();
@@ -1207,6 +1241,12 @@ router.post('/backups/restore', restoreUpload.single('backup_file'), async (req:
   }
 });
 
+router.get('/proxy-check', (req: AuthenticatedRequest, res: Response) => {
+  const trustParam = typeof req.query.trust === 'string' ? req.query.trust : undefined;
+  const spoofProbe = req.query.spoofProbe === '1';
+  return res.json(inspectProxyRequest(req, trustParam, spoofProbe, getCachedSettingsSync().trust_proxy));
+});
+
 // 5. System Settings, SMTP Config, Legal Policy Config, Feature Modules & Whitelabel Branding Upload
 router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1215,6 +1255,7 @@ router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
       app_name: 'WebNook',
       logo_url: '/branding/logo.png',
       site_url: '',
+      trust_proxy: 'false',
       smtp_host: '',
       smtp_port: '587',
       smtp_user: '',
@@ -1243,7 +1284,7 @@ router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
       media_overprovision_pct: '10'
     };
     rows.forEach(r => (settings[r.key] = r.value));
-    return res.json({ settings });
+    return res.json({ settings, trust_proxy_env_locked: isTrustProxyEnvLocked() });
   } catch {
     return res.status(500).json({ error: 'Failed to fetch settings' });
   }
@@ -1269,9 +1310,18 @@ router.post('/settings', async (req: AuthenticatedRequest, res: Response) => {
       }
     }
 
+    let validatedTrustProxy: string | null = null;
+    if (settings.trust_proxy !== undefined) {
+      const check = validateTrustProxyInput(settings.trust_proxy);
+      if (!check.ok) {
+        return res.status(400).json({ error: check.error });
+      }
+      validatedTrustProxy = check.value;
+    }
+
     for (const [key, value] of Object.entries(settings)) {
       if (PROTECTED_SETTING_KEYS.has(key)) continue;
-      let storedVal = String(value);
+      let storedVal = key === 'trust_proxy' && validatedTrustProxy !== null ? validatedTrustProxy : String(value);
       if (key === 'media_overprovision_pct') {
         const parsed = parseInt(storedVal, 10);
         storedVal = String(Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 10);
@@ -1283,6 +1333,7 @@ router.post('/settings', async (req: AuthenticatedRequest, res: Response) => {
 
     invalidateLegalCache();
     await refreshSettingsCache();
+    applyTrustProxy(req.app, getCachedSettingsSync().trust_proxy);
 
     return res.json({ message: 'Settings saved successfully' });
   } catch {
@@ -1537,21 +1588,43 @@ router.post('/settings/test-email', async (req: AuthenticatedRequest, res: Respo
 
 // Upload Whitelabel Branding Logo
 router.post('/branding/logo', upload.single('logo'), async (req: AuthenticatedRequest, res: Response) => {
+  let createdLogoPath: string | null = null;
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No logo image file uploaded' });
     }
 
-    const logoUrl = `/branding/${req.file.filename}?v=${Date.now()}`;
+    const processed = await processImageUpload(req.file.path, customBrandingDir, 'logo');
+    createdLogoPath = path.join(customBrandingDir, processed.filename);
+
+    const logoUrl = `/branding/${processed.filename}?v=${Date.now()}`;
     await execute('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', ['logo_url', logoUrl]);
     invalidateLegalCache();
     await refreshSettingsCache();
+    createdLogoPath = null;
+
+    // Best-effort cleanup of previous custom logo files
+    try {
+      if (fs.existsSync(customBrandingDir)) {
+        const entries = fs.readdirSync(customBrandingDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isFile() && entry.name.startsWith('logo') && entry.name !== processed.filename) {
+            safeUnlinkBrandingFile(path.join(customBrandingDir, entry.name));
+          }
+        }
+      }
+    } catch {}
 
     return res.json({
       message: 'Branding logo uploaded successfully!',
       logo_url: logoUrl
     });
-  } catch (err) {
+  } catch (err: any) {
+    safeUnlinkBrandingFile(req.file?.path);
+    safeUnlinkBrandingFile(createdLogoPath || undefined);
+    if (err instanceof InvalidMediaError) {
+      return res.status(400).json({ error: err.message });
+    }
     console.error('Branding upload error:', err);
     return res.status(500).json({ error: 'Failed to upload branding logo' });
   }
@@ -1636,6 +1709,7 @@ router.post('/system/wipe', async (req: AuthenticatedRequest, res: Response) => 
     invalidateLegalCache();
     invalidateSettingsCache();
     await refreshSettingsCache();
+    applyTrustProxy(req.app, getCachedSettingsSync().trust_proxy);
     clearEnsuredUsersCache();
     disconnectAllClients();
     clearLastSeenCache();

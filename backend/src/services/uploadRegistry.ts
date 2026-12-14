@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { execute, query, queryOne, uploadsDir } from '../db/connection';
-import { getCachedSettingsSync } from './settingsCache';
+import { execute, query, queryOne, runTransaction, uploadsDir } from '../db/connection';
+import { getCachedSettingsSync, isSettingsCacheLoaded, loadSettingsCache } from './settingsCache';
 import { safePathInside } from '../utils/security';
 
 export type UploadKind =
@@ -73,7 +73,7 @@ export async function getUserQuotaStatus(userId: number): Promise<QuotaStatus> {
   );
   const usedBytes = row?.total_bytes || 0;
   const fileCount = row?.file_count || 0;
-  const cached = getCachedSettingsSync();
+  const cached = isSettingsCacheLoaded() ? getCachedSettingsSync() : await loadSettingsCache();
   const quotaMb = cached.media_quota_mb;
   const overprovisionPct = cached.media_overprovision_pct ?? 10;
   const quotaBytes = quotaMb > 0 ? quotaMb * 1024 * 1024 : 0;
@@ -126,17 +126,19 @@ function runSerializedForUser<T>(userId: number, fn: () => Promise<T>): Promise<
 }
 
 export async function assertWithinQuota(userId: number, additionalBytes: number): Promise<void> {
-  const status = await getUserQuotaStatus(userId);
-  const reserved = reservedBytesByUser.get(userId) || 0;
-  if (status.quotaBytes > 0 && status.usedBytes + reserved + additionalBytes > status.hardCapBytes) {
-    throw new QuotaExceededError(
-      status.usedBytes + reserved,
-      status.quotaBytes,
-      status.hardCapBytes,
-      status.overprovisionPct,
-      additionalBytes
-    );
-  }
+  await runSerializedForUser(userId, async () => {
+    const status = await getUserQuotaStatus(userId);
+    const reserved = reservedBytesByUser.get(userId) || 0;
+    if (status.quotaBytes > 0 && status.usedBytes + reserved + additionalBytes > status.hardCapBytes) {
+      throw new QuotaExceededError(
+        status.usedBytes + reserved,
+        status.quotaBytes,
+        status.hardCapBytes,
+        status.overprovisionPct,
+        additionalBytes
+      );
+    }
+  });
 }
 
 export async function reserveQuotaBytes(userId: number, estimatedBytes: number): Promise<() => void> {
@@ -182,7 +184,7 @@ export async function assertFinalSizeWithinQuota(userId: number, finalBytes: num
   });
 }
 
-export async function registerUpload(opts: {
+export interface RegisterUploadInput {
   filename: string;
   userId: number;
   kind: UploadKind;
@@ -190,7 +192,9 @@ export async function registerUpload(opts: {
   sizeBytes: number;
   originalName?: string;
   conversationId?: number | null;
-}): Promise<void> {
+}
+
+async function insertUploadRecord(opts: RegisterUploadInput): Promise<void> {
   const cleanFilename = path.basename(opts.filename);
   await execute(
     `INSERT OR REPLACE INTO uploads (filename, user_id, kind, mime_type, size_bytes, original_name, conversation_id)
@@ -205,6 +209,51 @@ export async function registerUpload(opts: {
       opts.conversationId ?? null
     ]
   );
+}
+
+/**
+ * Atomically checks final upload size against the user's quota, inserts all upload rows
+ * inside a single serialized per-user lock and DB transaction, and releases any reservation.
+ */
+export async function commitUploadsWithinQuota(
+  userId: number,
+  uploads: RegisterUploadInput[],
+  releaseReservation?: (() => void) | null
+): Promise<void> {
+  const totalFinalBytes = uploads.reduce(
+    (sum, item) => sum + Math.max(0, Math.round(item.sizeBytes || 0)),
+    0
+  );
+  await runSerializedForUser(userId, async () => {
+    try {
+      const status = await getUserQuotaStatus(userId);
+      if (status.quotaBytes > 0 && status.usedBytes + totalFinalBytes > status.hardCapBytes) {
+        throw new QuotaExceededError(
+          status.usedBytes,
+          status.quotaBytes,
+          status.hardCapBytes,
+          status.overprovisionPct,
+          totalFinalBytes
+        );
+      }
+
+      if (uploads.length > 0) {
+        await runTransaction(async () => {
+          for (const item of uploads) {
+            await insertUploadRecord(item);
+          }
+        });
+      }
+    } finally {
+      if (releaseReservation) {
+        releaseReservation();
+      }
+    }
+  });
+}
+
+export async function registerUpload(opts: RegisterUploadInput): Promise<void> {
+  await runSerializedForUser(opts.userId, () => insertUploadRecord(opts));
 }
 
 export function extractFilenameFromUploadUrl(url?: string | null): string | null {

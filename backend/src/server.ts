@@ -20,7 +20,7 @@ import nookRoutes from './routes/nookRoutes';
 import socialRoutes from './routes/socialRoutes';
 import integrationRoutes from './routes/integrationRoutes';
 import adminRoutes from './routes/adminRoutes';
-import { describeTrustProxy, parseTrustProxy } from './utils/proxyConfig';
+import { applyTrustProxy, describeTrustProxy, parseTrustProxy } from './utils/proxyConfig';
 import setupRoutes from './routes/setupRoutes';
 import notificationRoutes from './routes/notificationRoutes';
 import friendRoutes from './routes/friendRoutes';
@@ -34,26 +34,23 @@ import mediaRoutes from './routes/mediaRoutes';
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-// Reverse proxy trust is opt-in via TRUST_PROXY (see utils/proxyConfig.ts and README).
+// Reverse proxy trust can be overridden via TRUST_PROXY env var or configured in OOBE / Admin Settings.
 // Trusting X-Forwarded-For unconditionally would let anyone reaching the published port
 // spoof their client IP and bypass per-IP rate limits.
-const trustProxySetting = parseTrustProxy(process.env.TRUST_PROXY);
-app.set('trust proxy', trustProxySetting);
+const startupTrustProxySetting = parseTrustProxy(process.env.TRUST_PROXY);
+app.set('trust proxy', startupTrustProxySetting);
 
-if (trustProxySetting === false) {
-  let warnedForwardedHeader = false;
-  app.use((req, _res, next) => {
-    if (!warnedForwardedHeader && req.headers['x-forwarded-for']) {
-      warnedForwardedHeader = true;
-      console.warn(
-        '[WebNook] Received an X-Forwarded-For header but TRUST_PROXY is not set, so it is ignored. ' +
-          'If WebNook runs behind a reverse proxy, set TRUST_PROXY (e.g. TRUST_PROXY=1 or the proxy IP/CIDR) ' +
-          'so rate limits and logs see real client IPs.'
-      );
-    }
-    next();
-  });
-}
+let warnedForwardedHeader = false;
+app.use((req, _res, next) => {
+  if (!warnedForwardedHeader && req.app.get('trust proxy') === false && req.headers['x-forwarded-for']) {
+    warnedForwardedHeader = true;
+    console.warn(
+      '[WebNook] Received an X-Forwarded-For header but TRUST_PROXY is not set, so it is ignored. ' +
+        'If WebNook runs behind a reverse proxy, configure Trusted Proxies in Setup/Admin or set TRUST_PROXY.'
+    );
+  }
+  next();
+});
 
 function getEnvOrigin(): string {
   if (!process.env.ORIGIN) return '';
@@ -442,6 +439,15 @@ app.get(['/manifest.json', '/api/manifest.json'], async (req, res) => {
     }
     const appName = cached.app_name || 'WebNook';
     const logoUrl = cached.logo_url || '/branding/logo.png';
+    const logoExt = path.extname(logoUrl.split('?')[0]).toLowerCase();
+    const logoMimeType =
+      logoExt === '.webp'
+        ? 'image/webp'
+        : logoExt === '.jpg' || logoExt === '.jpeg'
+          ? 'image/jpeg'
+          : logoExt === '.gif'
+            ? 'image/gif'
+            : 'image/png';
 
     res.setHeader('Content-Type', 'application/json');
     return res.json({
@@ -450,13 +456,13 @@ app.get(['/manifest.json', '/api/manifest.json'], async (req, res) => {
       icons: [
         {
           src: logoUrl,
-          type: 'image/png',
+          type: logoMimeType,
           sizes: '192x192',
           purpose: 'any maskable'
         },
         {
           src: logoUrl,
-          type: 'image/png',
+          type: logoMimeType,
           sizes: '512x512',
           purpose: 'any maskable'
         }
@@ -572,7 +578,8 @@ async function startServer() {
   try {
     console.log('Initializing WebNook database migrations...');
     await runMigrations();
-    await loadSettingsCache();
+    const cachedAtStartup = await loadSettingsCache();
+    const effectiveTrustProxy = applyTrustProxy(app, cachedAtStartup.trust_proxy);
     if (!resolveTrustedBaseUrl(getCachedSiteUrl())) {
       console.warn(
         '[WebNook] No Public Site URL or ORIGIN configured. ' +
@@ -613,7 +620,7 @@ async function startServer() {
       http.createServer(app).listen(PORT, () => {
         console.log(`====================================================`);
         console.log(` 🚀 WebNook HTTP Server running on port ${PORT}`);
-        console.log(` Reverse proxy trust (TRUST_PROXY): ${describeTrustProxy(trustProxySetting)}`);
+        console.log(` Reverse proxy trust (TRUST_PROXY): ${describeTrustProxy(effectiveTrustProxy)}`);
         console.log(` API Endpoint: http://localhost:${PORT}/api`);
         console.log(`====================================================`);
       });

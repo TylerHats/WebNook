@@ -40,7 +40,7 @@ Featuring **34 handcrafted themes** powered by declarative **Theme Engine v2** (
 | **🤝 Social Mechanics & Invite-Only Mode** | Asymmetric per-user Top Friends grids (`⭐ Favorited You`), friend requests with outgoing cancellation, themed Guestbooks, and optional admin-managed Invite Codes (single-use or unlimited). |
 | **📜 Dynamic Legal Policies & Gate** | Per-instance dynamically generated Terms & Conditions (`/terms`) and Privacy Policy (`/privacy`) enforced on registration and policy version bumps. |
 | **🔒 Hardened Auth, Sessions & Security** | `HttpOnly` cookie sessions with server-side `jti`/`token_version` revocation, Origin/Referer CSRF checks, global App CSP, Passkeys & dual-factor TOTP disable, fail-closed indexed `/uploads/*` ACLs, magic-byte validation, SSRF guards, and non-root container execution. |
-| **📦 Atomic Backups & Safe Upgrades** | Scheduled `.tar.gz` archives with strict `tar.Parser` slip/symlink checks, atomic live DB restore with SSE disconnect recovery, and zero-downtime SQLite schema migrations (`schema_migrations` up to v17). |
+| **📦 Atomic Backups & Safe Upgrades** | Scheduled `.tar.gz` archives with strict `tar` pre-scan slip/symlink checks, atomic live DB restore with SSE disconnect recovery, and zero-downtime SQLite schema migrations (`schema_migrations` up to v17). |
 
 ---
 
@@ -155,7 +155,7 @@ Detailed guides are available in the [`docs/`](docs/) directory (and mirrored to
 ## 🔒 SSL & Reverse Proxy Setup
 
 ### Reverse Proxy SSL Termination (Nginx, Caddy, Cloudflare)
-When WebNook runs behind a reverse proxy, set **`TRUST_PROXY`** (for example `TRUST_PROXY=1` for a single proxy hop, or the proxy's IP/CIDR) so rate limits and logs see real client IPs. It is **off by default**: with the port exposed directly, a trusted `X-Forwarded-For` header would let anyone spoof their IP and bypass the login/reset rate limits. `X-Forwarded-Proto` is still read for secure-cookie and HTTPS detection.
+When WebNook runs behind a reverse proxy, configure trusted proxy IPs/CIDRs or presets in the OOBE Setup Wizard or **Admin → Config → Reverse Proxy** (with a live proxy check), or set **`TRUST_PROXY`** (for example `TRUST_PROXY=1` for a single proxy hop, or the proxy's IP/CIDR; overrides the UI setting when set) so rate limits and logs see real client IPs. It is **off by default**: with the port exposed directly, a trusted `X-Forwarded-For` header would let anyone spoof their IP and bypass the login/reset rate limits. `X-Forwarded-Proto` is still read for secure-cookie and HTTPS detection.
 
 > [!IMPORTANT]
 > Set **`ORIGIN`** (or **Admin → Config → Public Site URL**) to your canonical external URL, e.g. `ORIGIN=https://nook.example.com`. Password-reset and email-verification links are built **only** from these trusted settings — never from the request `Host` header (which an attacker can forge to steal reset tokens). If neither is configured, WebNook logs a warning at startup and refuses to send those emails until you set one. The setup wizard pre-fills Public Site URL from your browser's address on new installs.

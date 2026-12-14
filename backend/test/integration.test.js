@@ -268,6 +268,45 @@ test('WebNook end-to-end security regression suite', { timeout: 120000 }, async 
       assert.doesNotMatch(r.body.toString(), /sticker_url/);
     });
 
+    await t.test('admin branding logo: valid PNG is validated/transcoded and disguised bytes are rejected', async () => {
+      const h = `127.0.0.1:${a.port}`;
+      const validMp = multipart([{ name: 'logo', filename: 'brand.png', type: 'image/png', value: TINY_PNG }]);
+      const okRes = await request(a.port, {
+        method: 'POST',
+        path: '/api/admin/branding/logo',
+        headers: { Host: h, Origin: `http://${h}`, Cookie: cookie, 'Content-Type': validMp.contentType },
+        body: validMp.body
+      });
+      assert.equal(okRes.status, 200, okRes.body.toString());
+      assert.match(okRes.json.logo_url, /^\/branding\/logo_.*\.(webp|png)\?v=\d+$/);
+
+      const servedLogo = await request(a.port, {
+        path: okRes.json.logo_url.split('?')[0],
+        headers: { Host: h }
+      });
+      assert.equal(servedLogo.status, 200);
+      assert.ok(servedLogo.body.length > 0);
+
+      const spoofMp = multipart([
+        { name: 'logo', filename: 'evil.png', type: 'image/png', value: '<script>alert(1)</script>' }
+      ]);
+      const badRes = await request(a.port, {
+        method: 'POST',
+        path: '/api/admin/branding/logo',
+        headers: { Host: h, Origin: `http://${h}`, Cookie: cookie, 'Content-Type': spoofMp.contentType },
+        body: spoofMp.body
+      });
+      assert.equal(badRes.status, 400, badRes.body.toString());
+      assert.match(badRes.json.error, /Invalid|unsupported/i);
+
+      const pubBranding = await request(a.port, {
+        path: '/api/branding/public',
+        headers: { Host: h }
+      });
+      assert.equal(pubBranding.status, 200);
+      assert.equal(pubBranding.json.logo_url, okRes.json.logo_url);
+    });
+
     await t.test('tar 8 + multer 2: create a backup, download it, and restore it via upload', async () => {
       const created = await jsonReq(a.port, 'POST', '/api/admin/backups/create', {}, { cookie });
       assert.equal(created.status, 200, JSON.stringify(created.json));

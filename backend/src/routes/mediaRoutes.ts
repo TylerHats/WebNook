@@ -9,13 +9,13 @@ import { authenticateToken, AuthenticatedRequest } from '../middleware/authMiddl
 import { getCachedSettingsSync } from '../services/settingsCache';
 import { InvalidMediaError, processAudioUpload, processImageUpload, processVideoUpload } from '../services/mediaService';
 import {
-  assertFinalSizeWithinQuota,
   buildUploadQuotaMeta,
+  commitUploadsWithinQuota,
   computeReferencedFilenames,
   deleteUploadRecordAndFile,
   getUserQuotaStatus,
   QuotaExceededError,
-  registerUpload,
+  RegisterUploadInput,
   reserveQuotaBytes
 } from '../services/uploadRegistry';
 
@@ -179,27 +179,22 @@ router.post('/upload', uploadLibraryMedia.single('file'), async (req: Authentica
       createdFiles.push(path.join(uploadsDir, processed.posterFilename));
     }
 
-    releaseReservation();
-    releaseReservation = null;
-    await assertFinalSizeWithinQuota(
-      req.user!.id,
-      processed.sizeBytes + (processed.posterSizeBytes || 0)
-    );
-
     const kind = isAudio ? 'music' : 'media';
-    await registerUpload({
-      filename: processed.filename,
-      userId: req.user!.id,
-      kind,
-      mimeType: processed.mimeType,
-      sizeBytes: processed.sizeBytes,
-      originalName: req.file.originalname
-    });
+    const uploadsToCommit: RegisterUploadInput[] = [
+      {
+        filename: processed.filename,
+        userId: req.user!.id,
+        kind,
+        mimeType: processed.mimeType,
+        sizeBytes: processed.sizeBytes,
+        originalName: req.file.originalname
+      }
+    ];
 
     let posterUrl: string | undefined;
     if (processed.posterFilename) {
       posterUrl = `/uploads/${processed.posterFilename}`;
-      await registerUpload({
+      uploadsToCommit.push({
         filename: processed.posterFilename,
         userId: req.user!.id,
         kind: 'media_poster',
@@ -208,6 +203,9 @@ router.post('/upload', uploadLibraryMedia.single('file'), async (req: Authentica
         originalName: `${req.file.originalname}.poster.webp`
       });
     }
+
+    await commitUploadsWithinQuota(req.user!.id, uploadsToCommit, releaseReservation);
+    releaseReservation = null;
     createdFiles.length = 0;
 
     const uploadRow = await queryOne<any>('SELECT * FROM uploads WHERE filename = ?', [processed.filename]);
