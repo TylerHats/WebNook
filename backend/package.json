@@ -10,7 +10,7 @@
     "test": "npm run build && node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
-    "@simplewebauthn/server": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "css-tree": "^3.2.1",
@@ -18,12 +18,12 @@
     "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.5.0",
-    "nodemailer": "^10.6.6",
+    "nodemailer": "^10.6.7",
     "otplib": "^12.0.1",
     "qrcode": "^1.5.3",
-    "sanitize-html": "^2.18.2",
+    "sanitize-html": "^2.19.0",
     "sqlite3": "^6.0.1",
-    "tar": "^8.1.7"
+    "tar": "^8.1.9"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -37,7 +37,7 @@
     "@types/qrcode": "^1.5.5",
     "@types/sanitize-html": "^2.16.2",
     "@types/sqlite3": "^3.1.11",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5.4.5"
   },
   "overrides": {
