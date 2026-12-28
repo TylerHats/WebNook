@@ -3027,20 +3027,22 @@ export const NookCustomizerPage: React.FC = () => {
                       </button>
                     </div>
 
-                    <div style={{ minWidth: '175px', flex: '1 1 175px' }}>
-                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, opacity: 0.8, marginBottom: '0.2rem' }}>
-                        Layout ({items.length || 1} {items.length === 1 ? 'Item' : 'Items'})
-                      </label>
-                      <CustomSelect
-                        value={c.gallery_layout || getDefaultLayoutForCount(items.length || 1)}
-                        onChange={(val) => {
-                          setCardLayout(prev =>
-                            prev.map((item, idx) => (idx === cIdx ? { ...item, gallery_layout: String(val) as MediaGalleryLayout } : item))
-                          );
-                        }}
-                        options={layoutOptions}
-                      />
-                    </div>
+                    {items.length > 0 && (
+                      <div style={{ minWidth: '175px', flex: '1 1 175px' }}>
+                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, opacity: 0.8, marginBottom: '0.2rem' }}>
+                          Layout ({items.length} {items.length === 1 ? 'Item' : 'Items'})
+                        </label>
+                        <CustomSelect
+                          value={c.gallery_layout || getDefaultLayoutForCount(items.length)}
+                          onChange={(val) => {
+                            setCardLayout(prev =>
+                              prev.map((item, idx) => (idx === cIdx ? { ...item, gallery_layout: String(val) as MediaGalleryLayout } : item))
+                            );
+                          }}
+                          options={layoutOptions}
+                        />
+                      </div>
+                    )}
 
                     <div style={{ minWidth: '175px', flex: '1 1 175px' }}>
                       <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, opacity: 0.8, marginBottom: '0.2rem' }}>

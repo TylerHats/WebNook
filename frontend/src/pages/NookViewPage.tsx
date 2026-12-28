@@ -493,9 +493,6 @@ export const NookViewPage: React.FC = () => {
           const guestbookCard = cardLayout.find(c => c.type === 'guestbook');
           const showGuestbook = cardVis.guestbook !== false && (!guestbookCard || guestbookCard.enabled !== false);
 
-          const leftCards = gridCards.filter((_, idx) => idx % 2 === 0);
-          const rightCards = gridCards.filter((_, idx) => idx % 2 !== 0);
-
           const activeThemeDef = getThemeById(nookSettings?.theme);
 
           const resolveTitle = (c: any, defaultFallback: string) => {
@@ -621,12 +618,13 @@ export const NookViewPage: React.FC = () => {
                 );
 
               case 'media_gallery':
+                if (!Array.isArray(c.media_items) || c.media_items.length === 0) return null;
                 return (
                   <MediaGalleryWidget
                     key={c.id}
                     title={c.title || 'Media Gallery'}
                     icon={c.icon}
-                    items={c.media_items || []}
+                    items={c.media_items}
                     layout={c.gallery_layout}
                     frameStyle={c.frame_style}
                     filterPreset={c.filter_preset}
@@ -638,48 +636,42 @@ export const NookViewPage: React.FC = () => {
             }
           };
 
+          const renderedGridCards = gridCards
+            .map(c => ({ card: c, el: renderSingleCard(c) }))
+            .filter((entry): entry is { card: any; el: React.ReactElement } => entry.el !== null);
+          const leftCards = renderedGridCards.filter((_, idx) => idx % 2 === 0);
+          const rightCards = renderedGridCards.filter((_, idx) => idx % 2 !== 0);
+
           return (
             <div className="nook-grid" style={{ position: 'relative', zIndex: 15 }}>
               {isMobileScreen ? (
                 /* Mobile View: Render ALL active cards in a single column in sequential top-to-bottom order */
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', gridColumn: '1 / -1' }}>
-                  {gridCards.map(c => {
-                    const cardEl = renderSingleCard(c);
-                    if (!cardEl) return null;
-                    return (
-                      <div key={c.id} data-sticker-anchor={c.id} style={{ position: 'relative' }}>
-                        {cardEl}
-                      </div>
-                    );
-                  })}
+                  {renderedGridCards.map(({ card, el }) => (
+                    <div key={card.id} data-sticker-anchor={card.id} style={{ position: 'relative' }}>
+                      {el}
+                    </div>
+                  ))}
                 </div>
               ) : (
                 /* Desktop View: Split into 2 columns */
                 <>
                   {/* Left Column Widgets */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                    {leftCards.map(c => {
-                      const cardEl = renderSingleCard(c);
-                      if (!cardEl) return null;
-                      return (
-                        <div key={c.id} data-sticker-anchor={c.id} style={{ position: 'relative' }}>
-                          {cardEl}
-                        </div>
-                      );
-                    })}
+                    {leftCards.map(({ card, el }) => (
+                      <div key={card.id} data-sticker-anchor={card.id} style={{ position: 'relative' }}>
+                        {el}
+                      </div>
+                    ))}
                   </div>
 
                   {/* Right Column Widgets */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                    {rightCards.map(c => {
-                      const cardEl = renderSingleCard(c);
-                      if (!cardEl) return null;
-                      return (
-                        <div key={c.id} data-sticker-anchor={c.id} style={{ position: 'relative' }}>
-                          {cardEl}
-                        </div>
-                      );
-                    })}
+                    {rightCards.map(({ card, el }) => (
+                      <div key={card.id} data-sticker-anchor={card.id} style={{ position: 'relative' }}>
+                        {el}
+                      </div>
+                    ))}
                   </div>
                 </>
               )}

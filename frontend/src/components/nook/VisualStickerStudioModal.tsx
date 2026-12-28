@@ -458,11 +458,12 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
           </div>
         );
       case 'media_gallery':
+        if (!Array.isArray(c.media_items) || c.media_items.length === 0) return null;
         return (
           <MediaGalleryWidget
             title={c.title || 'Media Gallery'}
             icon={c.icon}
-            items={c.media_items || []}
+            items={c.media_items}
             layout={c.gallery_layout}
             frameStyle={c.frame_style}
             filterPreset={c.filter_preset}
@@ -474,8 +475,11 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
     }
   };
 
-  const leftCards = effectiveLayout.filter((_, idx) => idx % 2 === 0);
-  const rightCards = effectiveLayout.filter((_, idx) => idx % 2 !== 0);
+  const renderedCards = effectiveLayout
+    .map((c) => ({ card: c, el: renderPreviewCard(c) }))
+    .filter((entry): entry is { card: any; el: React.ReactElement } => entry.el !== null);
+  const leftCards = renderedCards.filter((_, idx) => idx % 2 === 0);
+  const rightCards = renderedCards.filter((_, idx) => idx % 2 !== 0);
 
   return (
     <div
@@ -1000,39 +1004,27 @@ export const VisualStickerStudioModal: React.FC<VisualStickerStudioModalProps> =
             >
               {isNarrowPreview ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', gridColumn: '1 / -1' }}>
-                  {effectiveLayout.map((c) => {
-                    const cardEl = renderPreviewCard(c);
-                    if (!cardEl) return null;
-                    return (
-                      <div key={c.id} data-sticker-anchor={c.id} style={{ position: 'relative' }}>
-                        {cardEl}
-                      </div>
-                    );
-                  })}
+                  {renderedCards.map(({ card, el }) => (
+                    <div key={card.id} data-sticker-anchor={card.id} style={{ position: 'relative' }}>
+                      {el}
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                    {leftCards.map((c) => {
-                      const cardEl = renderPreviewCard(c);
-                      if (!cardEl) return null;
-                      return (
-                        <div key={c.id} data-sticker-anchor={c.id} style={{ position: 'relative' }}>
-                          {cardEl}
-                        </div>
-                      );
-                    })}
+                    {leftCards.map(({ card, el }) => (
+                      <div key={card.id} data-sticker-anchor={card.id} style={{ position: 'relative' }}>
+                        {el}
+                      </div>
+                    ))}
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                    {rightCards.map((c) => {
-                      const cardEl = renderPreviewCard(c);
-                      if (!cardEl) return null;
-                      return (
-                        <div key={c.id} data-sticker-anchor={c.id} style={{ position: 'relative' }}>
-                          {cardEl}
-                        </div>
-                      );
-                    })}
+                    {rightCards.map(({ card, el }) => (
+                      <div key={card.id} data-sticker-anchor={card.id} style={{ position: 'relative' }}>
+                        {el}
+                      </div>
+                    ))}
                   </div>
                 </>
               )}

@@ -111,7 +111,7 @@ server {
 ## Bare-Metal / Linux Local Install
 
 Requirements:
-- **Node.js 22 LTS or newer** and **npm** (Node.js 18 and 20 are end-of-life; current dependencies such as `tar` 8 require Node.js 22)
+- **Node.js 26 or newer** and **npm** (Node.js 18 and 20 are end-of-life; current dependencies such as React Router 8 and `tar` 8 require modern Node.js)
 - **ffmpeg** recommended on `PATH` for quality-82 WebP image optimization, H.264/AAC MP4 video transcoding + WebP poster generation, and 44.1 kHz MP3 audio transcoding (if omitted, validated uploads fall back cleanly when `ffmpeg` is absent).
 
 ```bash

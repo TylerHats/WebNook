@@ -32,7 +32,7 @@ interface StickerCanvasProps {
   targetLayer?: 'above_cards' | 'behind_cards';
   isEditing?: boolean;
   selectedIdx?: number | null;
-  containerRef?: React.RefObject<HTMLElement>;
+  containerRef?: React.RefObject<HTMLElement | null>;
   highlightAnchorId?: string | null;
   onStickerUpdate?: (stickers: Sticker[]) => void;
   onStickerSelect?: (originalIdx: number) => void;
