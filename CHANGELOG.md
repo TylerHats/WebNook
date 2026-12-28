@@ -2,6 +2,23 @@
 
 All notable changes to WebNook are documented in this file.
 
+## [3.8.1] - 2026-12-28
+
+### Runtime, Stack & Security Upgrades
+- **Node.js 26 LTS Runtime & Base Image (`Dockerfile`, CI, docs):** Upgraded the multi-stage Docker image to `node:26-alpine` (with `apk upgrade` patching `busybox` to `1.38.0-r13` for `CVE-2026-124747`) and updated CI and documentation to Node.js 26.
+- **Frontend & Toolchain Upgrades:** Upgraded to React `19.2`, React Router `8.5`, Vite `8.4` (`rolldownOptions.output.codeSplitting`), `@vitejs/plugin-react` `6.3`, TypeScript `7.1.2` (`Node16` backend module resolution + `vite-env.d.ts`), and `lucide-react` `1.94`.
+- **Dependency Security Fixes:** Upgraded `nodemailer` to `11.2.0` (`GHSA-6jq5-7362-344c` CRAM-MD5 DoS fix), `semver` to `7.8.6`, and `dompurify` to `3.5.2`, plus minor/patch npm dependency updates.
+
+### Bug Fixes
+- **Empty Media Gallery Card Rendering (#42) (`NookViewPage.tsx`, `VisualStickerStudioModal.tsx`):** Empty `media_gallery` widgets now return `null` and are excluded before desktop column distribution, preventing blank card placeholders on Nook profiles and in the Visual Sticker Studio.
+- **Customizer Gallery Layout Selector (#43) (`NookCustomizerPage.tsx`):** Hid the Layout picker when a gallery has `0` items and removed the `|| 1` fallback so single-item layouts aren't shown for empty galleries.
+
+### CI & Documentation
+- **Workflow & Dependabot Updates (`dependabot-auto-merge.yml`, `dependabot.yml`):** Migrated Dependabot auto-merge from `pull_request_target` to a zero-checkout `workflow_run` trigger, grouped Vite/React tooling updates, and bumped `codeql-action/upload-sarif` to `v4.39.7`.
+- **Docs:** Added AI-assisted development note to `README.md` and updated Node.js 26 installation docs and wiki.
+
+---
+
 ## [3.8.0] - 2026-12-13
 
 ### Security & Hardening
