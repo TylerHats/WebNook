@@ -5,25 +5,27 @@ export default defineConfig({
   base: '/',
   plugins: [react()],
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (
-            id.includes('node_modules/react/') ||
-            id.includes('node_modules/react-dom/') ||
-            id.includes('node_modules/react-router')
-          ) {
-            return 'react-vendor';
-          }
-          if (id.includes('node_modules/lucide-react')) {
-            return 'lucide-icons';
-          }
-          if (id.includes('node_modules/dompurify')) {
-            return 'purify';
-          }
-          if (id.includes('/src/themes/')) {
-            return 'themes';
-          }
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /node_modules\/(react|react-dom|react-router)/
+            },
+            {
+              name: 'lucide-icons',
+              test: /node_modules\/lucide-react/
+            },
+            {
+              name: 'purify',
+              test: /node_modules\/dompurify/
+            },
+            {
+              name: 'themes',
+              test: /\/src\/themes\//
+            }
+          ]
         }
       }
     }

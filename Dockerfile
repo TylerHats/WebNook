@@ -5,18 +5,18 @@
 #   builder    compiles the frontend (Vite) and backend (tsc) on the native build platform.
 #   prod-deps  installs ONLY the backend's production dependencies for the target platform
 #              (sqlite3 native bindings, etc.).
-#   runner     the final image: Node.js 22 LTS + ffmpeg, compiled output, production
+#   runner     the final image: Node.js 26 LTS + ffmpeg, compiled output, production
 #              node_modules, and minimal package metadata (no npm/tar/build toolchain).
 #
 # Build-time tooling (TypeScript, Vite/esbuild, npm CLI, devDependencies, and .git)
 # is intentionally stripped from the runtime image to minimize the attack surface and CVEs.
 # Docker deployments update by pulling the newly released image tag.
 #
-# The base image is pinned by digest (multi-arch index for node:22-alpine); Dependabot's
+# The base image is pinned by digest (multi-arch index for node:26-alpine); Dependabot's
 # docker ecosystem keeps the digest current.
 
 # Stage 1: Build frontend & backend (native build platform; output is platform-independent)
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS builder
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 WORKDIR /app
 
@@ -32,7 +32,7 @@ COPY frontend/ ./frontend/
 RUN npm run build
 
 # Stage 2: Backend production dependencies for the target platform
-FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS prod-deps
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS prod-deps
 
 WORKDIR /app
 ENV NODE_ENV=production
@@ -42,7 +42,7 @@ RUN npm ci --prefix backend --omit=dev --no-audit --no-fund \
  && npm cache clean --force
 
 # Stage 3: Runtime image
-FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS runner
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production

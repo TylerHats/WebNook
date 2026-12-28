@@ -121,7 +121,7 @@ docker compose up -d
 
 ### Option 2: Local Installation Script
 
-For Linux servers running directly without Docker (requires Node.js 22 LTS or newer and optionally `ffmpeg` in `PATH` for audio/WebP transcoding):
+For Linux servers running directly without Docker (requires Node.js 26 or newer and optionally `ffmpeg` in `PATH` for audio/WebP transcoding):
 
 ```bash
 git clone https://github.com/TylerHats/WebNook.git
@@ -176,9 +176,9 @@ sudo ./setup-ssl.sh
 
 - **Backend**: Node.js, TypeScript, Express.js, Server-Sent Events (`/api/events`), `ffmpeg`, `css-tree`, `sanitize-html`, `tar`.
 - **Database**: SQLite (WAL mode) with automated schema tracking (`schema_migrations` up to v17) and indexed `uploads` ownership registry.
-- **Frontend**: React 18, React Router 7, TypeScript, Vite 7 (code-split lazy chunks + deferred DOMPurify), CSS Custom Property Theme Engine.
+- **Frontend**: React 19, React Router 8, TypeScript, Vite 8 (code-split lazy chunks + deferred DOMPurify), CSS Custom Property Theme Engine.
 - **Authentication**: `HttpOnly` cookie sessions (`user_sessions` + `token_version` revocation), `bcryptjs`, JSON Web Tokens, `otplib` (TOTP 2FA), `@simplewebauthn` 14 (Passkeys / FIDO2).
-- **Containerization**: Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:22-alpine` Docker image (`uid 1000`) with built-in healthchecks and persistent data/upload volumes.
+- **Containerization**: Multi-arch (`linux/amd64`, `linux/arm64`) non-root `node:26-alpine` Docker image (`uid 1000`) with built-in healthchecks and persistent data/upload volumes.
 
 ---
 
