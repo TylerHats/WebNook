@@ -10,7 +10,9 @@ WebNook brings back personal expression, cozy vibes, and complete privacy to soc
 
 ---
 
-## ✨ What's Included in v3.8.0
+## ✨ What's Included in v3.8.1
+
+- ⚡ **Node.js 26 LTS, React 19, Vite 8 & TypeScript 7 (`v3.8.1`)**: Updated runtime (`node:26-alpine`) and modern frontend/backend toolchain with patched Alpine packages (`busybox 1.38.0-r13`), `nodemailer 11.2.0`, `semver 7.8.6`, `dompurify 3.5.2`, and fixes for empty media gallery card rendering & layout controls (#42, #43).
 
 - 🎨 **Theme Engine v2 + Rich Scenic Backgrounds (34 Themes)**: Art-directed SVG silhouettes, horizon skylines, and moving `<canvas>` layers across all 33 non-Win9X themes (Christmas tree & snowbanks behind glowing perimeter fairy lights, Midnight Velvet stage drapes & astrolabe, Cozy Coffee café window & pendant lamps + espresso cup, Cyberpunk/New Year skylines, Alpine peaks, Haunted hilltop, Sakura/Maple/Palm foliage, Frutiger rolling hills, Fluent bloom, volumetric Greenhouse sunbeams, Outrun laser grid, and more — keeping **Win9X Classic** intact), 34 bespoke SVG cursors & trails (including stepped Win9X cursor ghosts), Web Audio synth cues, interactive bottom-right **Easter Egg charms on all 34 themes**, and full 34-theme backend registry parity (`GET /api/themes`).
 - 📸 **Media Gallery Cards, Fixed Photo Filters & Video Posters**: Showcase 1–5 mixed photos (`PNG`, `JPG`, `WebP`, animated `GIF`) and videos (`MP4`, `WebM`, `MOV`) with count-based adaptive layouts, non-mandatory square crop (retaining full originals for re-cropping), **Pick from Media Library** zero-quota reuse, 7 theme-styled frames & 7 CSS photo/video filters (fixed to apply cleanly across Win9X and all themes with live Customizer thumbnail previews), keyboard lightbox, and automatic H.264/AAC MP4 + `.webp` first-frame poster generation via `ffmpeg`.
@@ -23,7 +25,7 @@ WebNook brings back personal expression, cozy vibes, and complete privacy to soc
 
 ## 🏷️ Image Tags
 
-- `3.8.0`: exact release
+- `3.8.1`: exact release
 - `3.8` and `3`: follow the latest patch / minor release
 - `latest`: latest stable release (pre-releases only get their exact tag)
 

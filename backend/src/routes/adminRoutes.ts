@@ -660,7 +660,7 @@ router.get('/update/check', async (req: AuthenticatedRequest, res: Response) => 
     const installedCommitRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_commit_sha"');
     const installedCommit = installedCommitRow?.value;
 
-    let currentPkgVersion = '3.8.0';
+    let currentPkgVersion = '3.8.1';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
@@ -1049,7 +1049,7 @@ export async function createBackupArchiveInternal(): Promise<{ filename: string;
 
     await fs.promises.writeFile(path.join(stageDir, 'backup_metadata.json'), JSON.stringify({
       created_at: new Date().toISOString(),
-      version: '3.8.0',
+      version: '3.8.1',
       type: 'full_compressed'
     }, null, 2));
 

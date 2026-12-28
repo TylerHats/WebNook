@@ -280,18 +280,18 @@ router.get('/about', async (req: Request, res: Response) => {
     const channel = channelRow?.value || 'stable';
 
     const installedVersionRow = await queryOne<any>('SELECT value FROM system_settings WHERE key = "installed_version"');
-    let currentPkgVersion = '3.8.0';
+    let currentPkgVersion = '3.8.1';
     try {
       const rootPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
       if (rootPkg && rootPkg.version) currentPkgVersion = rootPkg.version;
     } catch {}
 
-    const version = currentPkgVersion || installedVersionRow?.value || '3.8.0';
+    const version = currentPkgVersion || installedVersionRow?.value || '3.8.1';
 
     const latestRelease = {
       tag: version.startsWith('v') ? version : `v${version}`,
       name: `WebNook ${version.startsWith('v') ? version : `v${version}`}`,
-      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Hardens the Docker runtime (no npm, git, or build tools; updates via container pull), adds OOBE & Admin reverse-proxy setup with live /proxy-check diagnostics, enforces atomic upload quotas and magic-byte validated/transcoded branding logos, and syncs all 34 themes with the backend registry.`,
+      notes: `WebNook Release ${version.startsWith('v') ? version : `v${version}`} — Upgrades the runtime and toolchain to Node.js 26, React 19, React Router 8, Vite 8, and TypeScript 7, fixes empty media gallery rendering and layout selector bugs (#42, #43), applies nodemailer/semver/DOMPurify security updates, and updates the Alpine base image.`,
       published_at: new Date().toISOString()
     };
 
