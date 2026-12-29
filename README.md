@@ -185,7 +185,7 @@ sudo ./setup-ssl.sh
 ## 📝 Changelog & License
 
 - See [CHANGELOG.md](CHANGELOG.md) for detailed release history.
-- Licensed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
+- Licensed under the [GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](LICENSE) (`Copyright (C) 2026 Tyler Hatfield`). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party library and container notices.
 
 ---
 

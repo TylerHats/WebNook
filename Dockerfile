@@ -35,6 +35,7 @@ RUN npm run build
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS prod-deps
 
 WORKDIR /app
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
 ENV NODE_ENV=production
 
 COPY backend/package*.json ./backend/
@@ -45,6 +46,7 @@ RUN npm ci --prefix backend --omit=dev --no-audit --no-fund \
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 
 WORKDIR /app
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
 ENV NODE_ENV=production
 ENV PORT=4000
 ENV WEBNOOK_IN_DOCKER=1
