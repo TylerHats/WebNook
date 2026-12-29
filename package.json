@@ -3,6 +3,7 @@
   "version": "3.8.1",
   "description": "A friend-group centric, customizable self-hosted social media platform inspired by classic personal web spaces.",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "scripts": {
     "setup": "npm run setup:backend && npm run setup:frontend",
     "setup:backend": "cd backend && npm install --no-audit --no-fund",
